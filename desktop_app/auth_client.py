@@ -17,7 +17,8 @@ sys.path.insert(0, str(BASE_DIR))
 import requests  # noqa: E402
 from backend import db  # noqa: E402
 
-GATEWAY_URL = os.getenv("FUSYNC_GATEWAY_URL", "http://127.0.0.1:5138").rstrip("/")
+CLOUD_PRODUCTION_URL = os.getenv("FUSYNC_CLOUD_URL", "").strip().rstrip("/")
+GATEWAY_URL = (CLOUD_PRODUCTION_URL or os.getenv("FUSYNC_GATEWAY_URL", "http://127.0.0.1:5138")).rstrip("/")
 TIMEOUT = 8
 SERVERLESS = bool(os.getenv("VERCEL"))
 

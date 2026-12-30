@@ -103,6 +103,31 @@ Select **ChatGPT / Gemini / Claude / Grok / Nova** in the toolbar. Claude, Grok,
 5. **Seasonal theme:** the pill shows the detected season + `Auto` (e.g., `❄ Winter • Auto` on Dec 30). Click it to preview Summer, Monsoon, Autumn, Winter, or Spring, or choose **✦ Auto-Season** to resume calendar detection.
 6. **Google OAuth hook:** with `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` configured in `.env`, **Continue with Google** redirects through the gateway's real OAuth2 flow. Without credentials it returns a clear `501` OAuth-ready message instead of a broken button.
 
+## Vercel Cloud Deployment (Serverless)
+
+`api/index.py` + `vercel.json` serve the complete web UI at `/` and the versioned cloud API at `/api/v1/*` with `@vercel/python`:
+
+- `GET /api/v1/health` — seasonal theme, active model, auth & limits status
+- `POST /api/v1/device/handshake` — MachineGuid-bound guest session + guest token
+- `POST /api/v1/auth/register`, `/api/v1/auth/login`, `GET /api/v1/auth/me`
+- `POST /api/v1/chat/stream` (alias `/api/v1/chat`) — SSE guest text chat + auth-gated media
+- `POST /api/v1/pass/activate`, `/api/v1/pass/deactivate`, `/api/v1/season`, `/api/v1/models`
+- `GET /download/windows` — redirects to the latest GitHub Release `Fusync-AI-Setup.exe`
+
+Root `requirements.txt` contains **serverless-only** packages; Windows GUI deps stay in `desktop_app/requirements-desktop.txt`. On Vercel, SQLite + JWT secret are written to `/tmp/fusync_data` (override with `FUSYNC_DATA_DIR`), and tables auto-initialize on cold start.
+
+Deploy:
+
+```bash
+npm i -g vercel
+vercel login
+vercel --prod --yes --scope tanvir-hassan-01
+```
+
+Set provider keys in **Vercel → Settings → Environment Variables**: `OPENAI_API_KEY`, `GEMINI_API_KEY`, `OPENROUTER_API_KEY`, `GROQ_API_KEY`, `FREELLMAPI_KEY`, `ANTHROPIC_API_KEY`, `XAI_API_KEY`, plus optional `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` and `FUSYNC_PASS_SALT`.
+
+The top-right **Download Desktop** CTA links to `/download/windows`.
+
 ## Packaging as a Windows EXE (OEM)
 
 Run `build_installer.bat` to produce `dist\FusyncAI\FusyncAI.exe` (includes tray icon, frontend, assets, gateway, seasonal engine, and auth client). Deploy the `dist\FusyncAI` folder on Fusync All-in-One PC images.
