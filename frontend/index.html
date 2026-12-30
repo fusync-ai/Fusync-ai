@@ -1,0 +1,439 @@
+﻿<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Fusync AI</title>
+  
+  
+  
+  <link rel="stylesheet" href="/vendor/atom-one-dark.min.css">
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div class="app-bg">
+    <div class="orb orb-a"></div>
+    <div class="orb orb-b"></div>
+    <div class="grid-noise"></div>
+  </div>
+
+  <div class="app-shell" id="appShell">
+    <!-- Sidebar -->
+    <aside class="sidebar" id="sidebar">
+      <div class="sidebar-top">
+        <div class="brand">
+          <div class="brand-mark">
+            <img src="/assets/fusync-ai.svg" alt="Fusync AI" onerror="this.style.display='none';this.parentElement.classList.add('fallback-mark')">
+            <span class="fallback-f">F</span>
+          </div>
+          <div class="brand-text">
+            <div class="brand-name">Fusync <span class="gold">AI</span></div>
+            <div class="brand-sub">All-in-One PC Assistant</div>
+          </div>
+        </div>
+        <button class="icon-btn ghost" id="newChatBtn" title="New chat">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 5v14M5 12h14"/></svg>
+        </button>
+      </div>
+
+      <div class="search-wrap">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" class="search-icon"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
+        <input id="chatSearch" class="search-input" placeholder="Search chats..." />
+      </div>
+
+      <div class="sidebar-section-label">
+        <span>Conversations</span>
+        <span class="muted tiny" id="chatCount"></span>
+      </div>
+      <div class="chat-list" id="chatList">
+        <!-- chat items -->
+      </div>
+
+      <div class="sidebar-footer">
+        <div class="usage-card" id="usageCard">
+          <div class="usage-card-top">
+            <div class="usage-title">
+              <span class="tier-badge free" id="tierBadge">Free</span>
+              <span class="tiny muted" id="usageLabel">Daily usage</span>
+            </div>
+            <button class="link-btn" id="openPassFromUsage">My Pass</button>
+          </div>
+          <div class="usage-bars">
+            <div class="usage-row">
+              <div class="usage-row-label"><span>Messages (24h)</span><span id="msgUsageText" class="muted">0 / 20</span></div>
+              <div class="bar"><div class="bar-fill" id="msgBar" style="width:0%"></div></div>
+            </div>
+            <div class="usage-row">
+              <div class="usage-row-label"><span>Uploads (today)</span><span id="uploadUsageText" class="muted">0 / 3</span></div>
+              <div class="bar"><div class="bar-fill" id="uploadBar" style="width:0%"></div></div>
+            </div>
+          </div>
+          <div class="usage-note" id="usageNote">Upgrade to Pro Pass for higher limits & Screen Vision.</div>
+        </div>
+
+        <div class="sidebar-actions">
+          <button class="side-action" id="settingsBtn">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M12 15.5a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7Z"/><path d="M19.4 15a1 1 0 0 0 .2 1.8l.1.1a2 2 0 0 1-2.8 2.8l-.1-.1a1 1 0 0 0-1.8.2 1 1 0 0 0-.2.6V21a2 2 0 0 1-4 0v-.1a1 1 0 0 0-1.8-.2 1 1 0 0 0-1.8-.2l-.1.1a2 2 0 0 1-2.8-2.8l.1-.1a1 1 0 0 0-.2-1.8 1 1 0 0 0-.6-.2H3a2 2 0 0 1 0-4h.1a1 1 0 0 0 .2-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1 1 0 0 0 1.8-.2 1 1 0 0 0 .2-.6V3a2 2 0 0 1 4 0v.1a1 1 0 0 0 1.8.2 1 1 0 0 0 1.8.2l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1 1 0 0 0 .2 1.8 1 1 0 0 0 .6.2H21a2 2 0 0 1 0 4h-.1a1 1 0 0 0-.2.2Z"/></svg>
+            <span>Settings</span>
+          </button>
+          <button class="side-action" id="passBtn">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M3 7l4.5 4L12 4l4.5 7L21 7l-2 13H5L3 7Z"/><path d="M5 20h14"/></svg>
+            <span>My Pass</span>
+          </button>
+        </div>
+        <div class="sidebar-footnote">Pre-installed on Fusync All-in-One PCs</div>
+      </div>
+    </aside>
+
+    <!-- Main -->
+    <main class="main">
+      <header class="topbar">
+        <div class="topbar-left">
+          <button class="icon-btn ghost mobile-only" id="mobileSidebarBtn" title="Menu">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
+          </button>
+          <div class="chat-title-wrap">
+            <div class="chat-title" id="chatTitle">New chat</div>
+            <div class="chat-subtitle" id="chatSubtitle">Ask anything. Fusync AI is ready.</div>
+          </div>
+        </div>
+        <div class="topbar-right">
+          <a class="download-btn" id="downloadDesktopBtn" href="/download/windows" title="Download Fusync AI for Windows 11">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 19h14"/></svg>
+            <span>Download Desktop</span>
+          </a>
+          <div class="account-wrap">
+            <button class="profile-badge guest" id="profileBadge" title="Fusync ID">
+              <span class="profile-avatar" id="profileAvatar">G</span>
+              <span class="profile-text" id="profileBadgeText">Guest</span>
+              <span class="profile-caret">▾</span>
+            </button>
+            <div class="account-menu hidden" id="accountMenu">
+              <div class="account-menu-head">
+                <div class="account-menu-name" id="accountMenuName">Guest Session</div>
+                <div class="tiny muted" id="accountMenuSub">Hardware-bound • 15 messages/day</div>
+              </div>
+              <div class="account-menu-actions" id="accountGuestActions">
+                <button class="account-action primary" id="accountSignInBtn">Sign in / Create Fusync ID</button>
+              </div>
+              <div class="account-menu-actions hidden" id="accountUserActions">
+                <div class="tiny muted account-email" id="accountEmail"></div>
+                <button class="account-action" id="accountSyncBtn">Sync chat history</button>
+                <button class="account-action danger" id="accountSignOutBtn">Sign out</button>
+              </div>
+            </div>
+          </div>
+          <button class="icon-btn ghost" id="pinChatBtn" title="Pin conversation">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 17v5"/><path d="M9 10V4h6v6l2 2v3H7v-3l2-2Z"/></svg>
+          </button>
+          <button class="icon-btn ghost danger" id="deleteChatBtn" title="Delete conversation">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M7 6l1 14h8l1-14"/></svg>
+          </button>
+        </div>
+      </header>
+
+      <div class="toolbar">
+        <div class="model-select-wrap">
+          <span class="toolbar-label">MODEL</span>
+          <select class="model-select" id="modelSelect" title="Choose AI model">
+            <option value="chatgpt">ChatGPT</option>
+            <option value="gemini">Gemini</option>
+            <option value="claude">Claude</option>
+            <option value="grok">Grok</option>
+            <option value="nova">Nova</option>
+          </select>
+        </div>
+        <div class="season-control">
+          <button class="season-pill" id="seasonPill" title="Seasonal theme">
+            <span id="seasonPillIcon">❄</span>
+            <span id="seasonPillText">Winter • Auto</span>
+            <span class="season-caret">▾</span>
+          </button>
+          <div class="season-menu hidden" id="seasonMenu"></div>
+        </div>
+        <div class="status-pill" id="providerPill" title="Provider status">
+          <span class="status-dot"></span>
+          <span id="providerPillText">Ready</span>
+        </div>
+      </div>
+
+      <section class="messages" id="messages">
+        <!-- Welcome / messages injected here -->
+      </section>
+
+      <div class="composer-wrap">
+        <div class="limit-banner hidden" id="limitBanner">
+          <div class="limit-banner-text">
+            <strong id="limitBannerTitle">Daily limit reached</strong>
+            <span class="tiny" id="limitBannerMsg">Upgrade to Fusync AI Pro Pass for higher limits.</span>
+          </div>
+          <button class="btn-primary small" id="limitUpgradeBtn">Upgrade to Pro</button>
+        </div>
+        <div class="composer-suggestions" id="suggestions">
+          <button class="suggestion" data-prompt="Check my PC specs and tell me how it's doing.">Check my PC specs</button>
+          <button class="suggestion" data-prompt="Summarize the document I attach and list key points.">Summarize a document</button>
+          <button class="suggestion" data-prompt="Open Windows display settings.">Open display settings</button>
+          <button class="suggestion" data-prompt="Help me draft a professional email about a meeting follow-up.">Draft an email</button>
+        </div>
+
+        <div class="attachment-tray" id="attachmentTray"></div>
+
+        <div class="composer" id="composer">
+          <div class="composer-left">
+            <button class="icon-btn" id="attachBtn" title="Attach file (image, PDF, TXT, DOCX)">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="m21 12-8.5 8.5a5 5 0 0 1-7.07-7.07l9.19-9.19a3.25 3.25 0 1 1 4.6 4.6l-9.2 9.19a1.5 1.5 0 0 1-2.12-2.12l8.14-8.14"/></svg>
+            </button>
+            <input type="file" id="fileInput" accept=".png,.jpg,.jpeg,.webp,.gif,.bmp,.pdf,.txt,.md,.csv,.log,.docx" hidden />
+            <button class="icon-btn" id="screenBtn" title="Ask about my screen (Pro Pass)">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8"/></svg>
+            </button>
+          </div>
+          <textarea id="promptInput" rows="1" placeholder="Ask Fusync AI anything..." spellcheck="false"></textarea>
+          <div class="composer-right">
+            <button class="send-btn" id="sendBtn" title="Send">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M22 2 11 13"/><path d="m22 2-7 20-4-9-9-4 20-7Z"/></svg>
+            </button>
+          </div>
+        </div>
+        <div class="composer-meta">
+          <span class="muted tiny">Fusync AI can make mistakes. Check important information.</span>
+          <span class="muted tiny" id="modelMeta">Local-first • Your keys, your control</span>
+        </div>
+      </div>
+    </main>
+  </div>
+
+  <!-- Onboarding Modal -->
+  <div class="modal-overlay" id="onboardingModal">
+    <div class="modal onboarding-modal">
+      <div class="onboard-hero">
+        <div class="onboard-glow"></div>
+        <div class="onboard-mark"><img src="/assets/fusync-ai.svg" alt="Fusync AI" /></div>
+        <div class="eyebrow">Welcome to your Fusync All-in-One PC</div>
+        <h1>Meet <span class="gold">Fusync AI</span></h1>
+        <p class="onboard-lead">Your built-in Windows assistant for writing, coding, file analysis, and smart PC actions — designed to feel at home on your Fusync.</p>
+      </div>
+      <div class="onboard-features">
+        <div class="onboard-feature">
+          <div class="of-icon">✦</div>
+          <div><div class="of-title">Chat & Create</div><div class="of-text">Get answers, drafts, code, and ideas in a beautiful Copilot-style workspace.</div></div>
+        </div>
+        <div class="onboard-feature">
+          <div class="of-icon">◈</div>
+          <div><div class="of-title">Understand Files & Images</div><div class="of-text">Drop in a PDF, DOCX, or image and ask Fusync AI to summarize or analyze it.</div></div>
+        </div>
+        <div class="onboard-feature">
+          <div class="of-icon">⌘</div>
+          <div><div class="of-title">Control Your PC</div><div class="of-text">Check specs, open apps, and jump to Windows settings with safe confirmations.</div></div>
+        </div>
+      </div>
+      <div class="onboard-actions">
+        <button class="btn-primary" id="onboardingStartBtn">Get started</button>
+        <button class="btn-ghost" id="onboardingSettingsBtn">Add API key first</button>
+      </div>
+      <p class="tiny muted onboard-note">Tip: Press <span class="kbd">Alt</span> + <span class="kbd">Space</span> anytime to open Fusync AI. Start chatting instantly as Guest (15 messages/day); sign in with Fusync ID for images, files, and higher limits.</p>
+    </div>
+  </div>
+
+  <!-- Settings Modal -->
+  <div class="modal-overlay" id="settingsModal">
+    <div class="modal settings-modal">
+      <div class="modal-header">
+        <div>
+          <div class="eyebrow">Configuration</div>
+          <h2>Settings</h2>
+        </div>
+        <button class="icon-btn ghost" data-close-modal="settingsModal"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+      </div>
+      <div class="modal-body settings-grid">
+        <div class="settings-section">
+          <h3>AI Provider & Keys</h3>
+          <p class="muted tiny">Keys are stored locally on this PC in the Fusync AI database. The app automatically falls back to another configured provider if one fails or hits a rate limit.</p>
+          <label class="field">
+            <span>Primary provider</span>
+            <select id="settingPrimaryProvider">
+              <option value="openai">OpenAI</option>
+              <option value="gemini">Google Gemini</option>
+              <option value="groq">Groq</option>
+              <option value="openrouter">OpenRouter</option>
+            </select>
+          </label>
+          <div class="provider-block">
+            <div class="provider-block-head"><span class="provider-name">OpenAI</span><span class="tiny muted" id="openaiKeyStatus"></span></div>
+            <label class="field"><span>API key</span><input id="settingOpenaiKey" type="password" placeholder="sk-..." autocomplete="off" /></label>
+            <label class="field"><span>Model</span><input id="settingOpenaiModel" type="text" placeholder="gpt-4o-mini" /></label>
+          </div>
+          <div class="provider-block">
+            <div class="provider-block-head"><span class="provider-name">Google Gemini</span><span class="tiny muted" id="geminiKeyStatus"></span></div>
+            <label class="field"><span>API key</span><input id="settingGeminiKey" type="password" placeholder="AIza..." autocomplete="off" /></label>
+            <label class="field"><span>Model</span><input id="settingGeminiModel" type="text" placeholder="gemini-1.5-flash" /></label>
+          </div>
+          <div class="provider-block">
+            <div class="provider-block-head"><span class="provider-name">Groq</span><span class="tiny muted" id="groqKeyStatus"></span></div>
+            <label class="field"><span>API key</span><input id="settingGroqKey" type="password" placeholder="gsk_..." autocomplete="off" /></label>
+            <label class="field"><span>Model</span><input id="settingGroqModel" type="text" placeholder="llama-3.1-8b-instant" /></label>
+          </div>
+          <div class="provider-block">
+            <div class="provider-block-head"><span class="provider-name">OpenRouter</span><span class="tiny muted" id="openrouterKeyStatus"></span></div>
+            <label class="field"><span>API key</span><input id="settingOpenrouterKey" type="password" placeholder="sk-or-..." autocomplete="off" /></label>
+            <label class="field"><span>Model</span><input id="settingOpenrouterModel" type="text" placeholder="openai/gpt-4o-mini" /></label>
+          </div>
+        </div>
+        <div class="settings-section">
+          <h3>App</h3>
+          <label class="toggle-field">
+            <div>
+              <div class="toggle-label">Launch on Windows startup</div>
+              <div class="tiny muted">Start Fusync AI automatically when you sign in.</div>
+            </div>
+            <label class="switch"><input type="checkbox" id="settingLaunchStartup"><span class="slider"></span></label>
+          </label>
+          <div class="settings-note">
+            <div class="settings-note-title">Hotkey</div>
+            <div class="tiny muted">Press <span class="kbd">Alt</span> + <span class="kbd">Space</span> to show/hide the Fusync AI panel. Use the tray icon for full window and quit options.</div>
+          </div>
+          <div class="settings-note">
+            <div class="settings-note-title">Privacy & safety</div>
+            <div class="tiny muted">Fusync AI stores chats locally in SQLite on this PC. PC actions (open app, open settings, open file) are allowlisted and require confirmation in chat.</div>
+          </div>
+          <div class="settings-note">
+            <div class="settings-note-title">About</div>
+            <div class="tiny muted">Fusync AI for Fusync All-in-One PCs. Version 1.0.0 (OEM).</div>
+          </div>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <div class="tiny muted" id="settingsSaveStatus"></div>
+        <div class="modal-footer-actions">
+          <button class="btn-ghost" data-close-modal="settingsModal">Close</button>
+          <button class="btn-primary" id="saveSettingsBtn">Save settings</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Pass Modal -->
+  <div class="modal-overlay" id="passModal">
+    <div class="modal pass-modal">
+      <div class="modal-header">
+        <div>
+          <div class="eyebrow">Subscription</div>
+          <h2>My Pass</h2>
+        </div>
+        <button class="icon-btn ghost" data-close-modal="passModal"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+      </div>
+      <div class="modal-body pass-grid">
+        <div class="pass-card current-pass">
+          <div class="pass-card-top">
+            <span class="tier-badge free" id="passTierBadge">Free</span>
+            <span class="tiny muted" id="passStatusText">Active on this device</span>
+          </div>
+          <h3 id="passPlanName">Fusync AI Free</h3>
+          <p class="muted" id="passPlanDesc">Included with your Fusync All-in-One PC.</p>
+          <ul class="pass-list" id="passLimitsList">
+            <li><span class="check">✓</span> 25 messages per 24-hour window (signed in)</li>
+            <li><span class="check">✓</span> 5 image/file uploads per day</li>
+            <li><span class="check">✓</span> ChatGPT, Gemini, Claude, Grok & Nova</li>
+            <li><span class="dim">–</span> Screen Vision requires Pro Pass</li>
+          </ul>
+          <div class="pass-meta" id="passMeta"></div>
+        </div>
+        <div class="pass-card upgrade-pass">
+          <div class="pass-card-top">
+            <span class="tier-badge pro">Pro Pass</span>
+            <span class="tiny gold">Recommended</span>
+          </div>
+          <h3>Fusync AI Pro Pass</h3>
+          <p class="muted">Unlock higher limits and premium features on your Fusync.</p>
+          <ul class="pass-list">
+            <li><span class="check">✓</span> 500 messages per 24-hour window</li>
+            <li><span class="check">✓</span> 50 file/image uploads per day</li>
+            <li><span class="check">✓</span> Screen Vision ("Ask about my screen")</li>
+            <li><span class="check">✓</span> Priority access to advanced configured models</li>
+          </ul>
+          <label class="field">
+            <span>Enter Pass / License Key</span>
+            <input id="passKeyInput" type="text" placeholder="FUSYNC-PRO-XXXX-XXXX-XXXX" autocomplete="off" />
+          </label>
+          <div class="pass-actions">
+            <button class="btn-primary" id="activatePassBtn">Activate Pass</button>
+            <button class="btn-ghost" id="deactivatePassBtn">Remove Pass</button>
+          </div>
+          <div class="tiny muted" id="passActionStatus">Demo keys are available in PASS_KEYS.md in the app folder.</div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Generic confirm modal -->
+  <div class="modal-overlay" id="confirmModal">
+    <div class="modal confirm-modal">
+      <div class="modal-header">
+        <div>
+          <div class="eyebrow">Confirmation</div>
+          <h2 id="confirmTitle">Confirm action</h2>
+        </div>
+        <button class="icon-btn ghost" data-close-modal="confirmModal"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+      </div>
+      <div class="modal-body">
+        <p id="confirmMessage" class="muted"></p>
+        <div class="confirm-details" id="confirmDetails"></div>
+      </div>
+      <div class="modal-footer">
+        <div></div>
+        <div class="modal-footer-actions">
+          <button class="btn-ghost" id="confirmCancelBtn">Cancel</button>
+          <button class="btn-primary" id="confirmOkBtn">Confirm</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Fusync ID Authentication Modal (Progressive Auth Gate) -->
+  <div class="modal-overlay" id="authModal">
+    <div class="modal auth-modal">
+      <button class="icon-btn ghost auth-close" data-close-modal="authModal" title="Close">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M6 6l12 12M18 6 6 18"/></svg>
+      </button>
+      <div class="auth-hero">
+        <div class="auth-mark"><img src="/assets/fusync-ai.svg" alt="Fusync AI" /></div>
+        <div class="eyebrow">Fusync ID</div>
+        <h2>Sign in to unlock more</h2>
+        <p class="auth-reason" id="authReason">Sign in with your Fusync Account to analyze images, upload files, and unlock higher daily limits.</p>
+      </div>
+      <div class="auth-body">
+        <button class="google-btn" id="googleSignInBtn" type="button">
+          <svg width="18" height="18" viewBox="0 0 24 24"><path fill="#4285F4" d="M21.35 11.1H12v3.2h5.35c-.23 1.4-1.68 4.1-5.35 4.1a6.4 6.4 0 1 1 0-12.8c1.8 0 3.02.77 3.71 1.43l2.53-2.44C16.82 2.62 14.7 1.7 12 1.7a10.3 10.3 0 1 0 0 20.6c5.95 0 9.88-4.18 9.88-10.07 0-.68-.07-1.2-.53-2.13z"/></svg>
+          <span>Continue with Google</span>
+        </button>
+        <div class="auth-divider"><span>or with email</span></div>
+        <div class="auth-tabs">
+          <button class="auth-tab active" id="authTabLogin" type="button">Sign In</button>
+          <button class="auth-tab" id="authTabRegister" type="button">Create Account</button>
+        </div>
+        <form id="authForm" autocomplete="on">
+          <label class="field hidden" id="authNameField">
+            <span>Your name</span>
+            <input id="authName" type="text" placeholder="Tanvir Rahman" autocomplete="name" />
+          </label>
+          <label class="field">
+            <span>Email address</span>
+            <input id="authEmail" type="email" placeholder="you@fusync.com" required autocomplete="email" />
+          </label>
+          <label class="field">
+            <span>Password</span>
+            <input id="authPassword" type="password" placeholder="At least 8 characters" required autocomplete="current-password" />
+          </label>
+          <div class="auth-error hidden" id="authError"></div>
+          <button class="btn-primary auth-submit" id="authSubmitBtn" type="submit">Sign In</button>
+        </form>
+        <p class="tiny muted auth-footnote">Guest chat on this PC is bound to <span id="authMachineId" class="mono"></span>. Signing in migrates your current guest conversation automatically.</p>
+      </div>
+    </div>
+  </div>
+
+  <script src="/vendor/marked.min.js"></script>
+  <script src="/vendor/highlight.min.js"></script>
+  <script src="/app.js"></script>
+</body>
+</html>

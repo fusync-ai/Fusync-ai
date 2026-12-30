@@ -1,0 +1,598 @@
+"""Fusync AI - Unified Vercel Serverless Entrypoint.
+
+Serves the full Fusync AI web interface at `/` and the versioned cloud API at
+`/api/v1/*`, plus proxies legacy `/api/*` routes used by the desktop UI.
+
+Serverless-safe:
+  * SQLite DBs and JWT secret live in /tmp/fusync_data (or FUSYNC_DATA_DIR).
+  * Optional Turso (libSQL) via TURSO_DATABASE_URL / TURSO_AUTH_TOKEN when installed.
+  * No Windows GUI, pywebview, system tray, or global hotkeys are imported.
+"""
+
+from __future__ import annotations
+
+import base64
+import io
+import json
+import os
+import sys
+import time
+from datetime import datetime, timezone
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+if os.environ.get("VERCEL"):
+    os.environ.setdefault("FUSYNC_DATA_DIR", "/tmp/fusync_data")
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from flask import Flask, Response, jsonify, redirect, request, send_from_directory  # noqa: E402
+
+from backend import db as local_db  # noqa: E402
+from backend.models_catalog import MODELS, list_models, resolve_model  # noqa: E402
+from backend.passkeys import validate_key, read_keys_from_file  # noqa: E402
+from backend.providers import stream_with_fallback, provider_configured  # noqa: E402
+from backend.actions import parse_local_intent  # noqa: E402
+from gateway_server import db as gw_db, auth as gw_auth  # noqa: E402
+from desktop_app.seasonal import resolve_season  # noqa: E402
+
+local_db.init_db()
+gw_db.init_db()
+
+REPO = "fusync-ai/Fusync-ai"
+SETUP_ASSET = "Fusync-AI-Setup.exe"
+GUEST_MESSAGE_LIMIT = 15
+AUTH_FREE_MESSAGE_LIMIT = 25
+AUTH_FREE_UPLOAD_LIMIT = 5
+PRO_MESSAGE_LIMIT = 500
+PRO_UPLOAD_LIMIT = 50
+
+
+def _body():
+    return request.get_json(silent=True) or {}
+
+
+def _config():
+    return local_db.get_all_settings()
+
+
+def _guest_token(guid: str):
+    """Short-lived signed guest identity token (not a Fusync ID JWT)."""
+    import jwt
+    payload = {
+        "sub": f"guest:{guid}",
+        "machine_guid": guid,
+        "role": "guest",
+        "iat": gw_db.utc_now(),
+        "exp": gw_db.utc_now() + __import__("datetime").timedelta(days=7),
+        "iss": "fusync-guest",
+    }
+    return jwt.encode(payload, gw_db.get_jwt_secret(), algorithm="HS256")
+
+
+def _user_from_request():
+    header = request.headers.get("Authorization", "")
+    if header.lower().startswith("bearer "):
+        payload = gw_auth.decode_token(header[7:].strip())
+        if payload:
+            try:
+                u = gw_db.get_user_by_id(int(payload.get("sub")))
+                if u:
+                    return u
+            except Exception:
+                pass
+    # Desktop sessions also persist their JWT in local settings
+    cached = local_db.get_authenticated_user()
+    if cached:
+        try:
+            return gw_db.get_user_by_email(cached.get("email", ""))
+        except Exception:
+            return None
+    return None
+
+
+def _tier_info(user=None, guid=""):
+    user = user if user is not None else _user_from_request()
+    pro_key = None
+    if user:
+        pub = gw_auth.user_public(user)
+        is_pro = pub["pass_active"]
+        pro_key = pub.get("pass_key")
+    else:
+        state = local_db.get_pass_state()
+        is_pro = state.get("tier") == "pro"
+        pro_key = state.get("pass_key")
+    if is_pro:
+        tier, limits = "pro", {
+            "messages_24h": PRO_MESSAGE_LIMIT,
+            "uploads_per_day": PRO_UPLOAD_LIMIT,
+            "screen_per_day": 50,
+            "vision": True,
+            "files": True,
+            "advanced_tools": True,
+            "sync_enabled": True,
+            "label": "Fusync AI Pro Pass",
+        }
+    elif user:
+        tier, limits = "free", {
+            "messages_24h": AUTH_FREE_MESSAGE_LIMIT,
+            "uploads_per_day": AUTH_FREE_UPLOAD_LIMIT,
+            "screen_per_day": 0,
+            "vision": True,
+            "files": True,
+            "advanced_tools": True,
+            "sync_enabled": True,
+            "label": "Fusync ID Free",
+        }
+    else:
+        tier, limits = "guest", {
+            "messages_24h": GUEST_MESSAGE_LIMIT,
+            "uploads_per_day": 0,
+            "screen_per_day": 0,
+            "vision": False,
+            "files": False,
+            "advanced_tools": False,
+            "sync_enabled": False,
+            "label": "Guest",
+        }
+    return tier, limits, user, pro_key
+
+
+def _usage(tier, limits, user=None):
+    now = local_db.utc_now()
+    day_start = now.replace(hour=0, minute=0, second=0, microsecond=0)
+    msg_used = local_db.usage_count_since("message", local_db.rolling_window_start(24))
+    up_used = local_db.usage_count_since("upload", day_start)
+    scr_used = local_db.usage_count_since("screen", day_start)
+    return {
+        "tier": tier,
+        "authenticated": bool(user),
+        "user": gw_auth.user_public(user) if user else None,
+        "limits": limits,
+        "used": {"messages_24h": msg_used, "uploads_today": up_used, "screen_today": scr_used},
+        "remaining": {
+            "messages_24h": max(0, limits["messages_24h"] - msg_used),
+            "uploads_today": max(0, limits["uploads_per_day"] - up_used),
+            "screen_today": max(0, limits["screen_per_day"] - scr_used),
+        },
+        "window": {"messages": "rolling_24h", "uploads": "utc_day", "screen": "utc_day"},
+    }
+
+
+def _auth_wall(feature):
+    reasons = {
+        "vision": "Sign in with your Fusync Account to analyze images, upload files, and unlock higher daily limits.",
+        "files": "Sign in with your Fusync Account to upload and summarize PDF, DOCX, TXT, and CSV documents.",
+        "screen": "Sign in with your Fusync Account to use Screen Vision and analyze what is on your display.",
+        "advanced_tools": "Sign in with your Fusync Account to use advanced PC automation tools.",
+        "pass": "Sign in with your Fusync Account to activate and link a Fusync AI Pro Pass.",
+        "sync": "Sign in with your Fusync Account to sync chat history across sessions.",
+    }
+    return jsonify({
+        "ok": False,
+        "auth_required": True,
+        "feature": feature,
+        "reason": reasons.get(feature, "Sign in with your Fusync Account to unlock this feature."),
+    }), 401
+
+
+def _require_auth(feature):
+    _, _, user, _ = _tier_info()
+    if not user:
+        return None, _auth_wall(feature)
+    return user, None
+
+
+def _identity_payload(guid=""):
+    tier, limits, user, _ = _tier_info()
+    season = resolve_season(local_db.get_setting("season_override", "auto"))
+    return {
+        "ok": True,
+        "authenticated": bool(user),
+        "role": "pro" if tier == "pro" else ("user" if user else "guest"),
+        "badge": "Pro Pass" if tier == "pro" else ("Verified Fusync User" if user else "Guest"),
+        "user": gw_auth.user_public(user) if user else None,
+        "machine_guid": guid or local_db.get_machine_guid(),
+        "usage": _usage(tier, limits, user),
+        "models": list_models(_config(), is_pro=(tier == "pro")),
+        "active_model": local_db.get_setting("active_model", "chatgpt"),
+        "season": season,
+    }
+
+
+def _apply_login(data):
+    user = data.get("user") or {}
+    if user.get("pass_active") and user.get("pass_key"):
+        local_db.set_pass_state("pro", user["pass_key"], duration_days=365)
+    local_db.save_auth_user(user, data.get("token", ""))
+    local_db.migrate_guest_to_user()
+
+
+v1 = Flask("fusync_v1")
+
+
+@v1.get("/api/v1/health")
+def v1_health():
+    season = resolve_season(local_db.get_setting("season_override", "auto"))
+    cfg = _config()
+    configured = [m["label"] for m in list_models(cfg) if m["configured"]]
+    tier, limits, user, _ = _tier_info()
+    return jsonify({
+        "ok": True,
+        "app": "Fusync AI",
+        "service": "Fusync AI Cloud Gateway",
+        "version": "1.0.0",
+        "time": datetime.now(timezone.utc).isoformat(),
+        "season": {
+            "active": season["active_season"],
+            "label": season["label"],
+            "icon": season["icon"],
+            "mode": season["mode"],
+        },
+        "models": {
+            "available": [m["label"] for m in list_models(cfg)],
+            "configured": configured,
+            "active": local_db.get_setting("active_model", "chatgpt"),
+        },
+        "auth": {
+            "tier": tier,
+            "authenticated": bool(user),
+            "google_oauth_ready": bool(os.getenv("GOOGLE_CLIENT_ID") and os.getenv("GOOGLE_CLIENT_SECRET")),
+        },
+        "limits": limits,
+        "download": f"/download/windows",
+    })
+
+
+@v1.post("/api/v1/device/handshake")
+def v1_handshake():
+    data = _body()
+    guid = str(data.get("machine_guid") or data.get("device_id") or local_db.get_machine_guid()).strip()[:128]
+    local_db.set_setting("machine_guid", guid)
+    gw_db.touch_guest(guid)
+    ident = _identity_payload(guid)
+    ident.update({
+        "device_id": guid,
+        "guest_token": _guest_token(guid),
+        "guest_session": True,
+    })
+    return jsonify(ident)
+
+
+@v1.post("/api/v1/auth/register")
+def v1_register():
+    data = _body()
+    email = str(data.get("email") or "").strip().lower()
+    password = str(data.get("password") or "")
+    name = str(data.get("display_name") or "").strip()
+    guid = str(data.get("machine_guid") or data.get("device_id") or local_db.get_machine_guid()).strip()[:128]
+    import re
+    if not re.match(r"^[^@\s]+@[^@\s]+\.[^@\s]+$", email):
+        return jsonify({"ok": False, "error": "Enter a valid email address."}), 400
+    if len(password) < 8:
+        return jsonify({"ok": False, "error": "Password must be at least 8 characters."}), 400
+    if gw_db.get_user_by_email(email):
+        return jsonify({"ok": False, "error": "An account with this email already exists. Try signing in."}), 409
+    user = gw_db.create_user(email, name or email.split("@")[0], gw_auth.hash_password(password), machine_guid=guid)
+    token = gw_auth.create_token(user)
+    _apply_login({"token": token, "user": gw_auth.user_public(user)})
+    return jsonify({
+        "ok": True,
+        "token": token,
+        "user": gw_auth.user_public(user),
+        "identity": _identity_payload(guid),
+        "guest_session_migrated": True,
+        "message": "Fusync Account created. Your guest chat has been linked to your account.",
+    })
+
+
+@v1.post("/api/v1/auth/login")
+def v1_login():
+    data = _body()
+    email = str(data.get("email") or "").strip().lower()
+    password = str(data.get("password") or "")
+    guid = str(data.get("machine_guid") or data.get("device_id") or local_db.get_machine_guid()).strip()[:128]
+    user = gw_db.get_user_by_email(email)
+    if not user or not gw_auth.verify_password(password, user.get("password_hash")):
+        return jsonify({"ok": False, "error": "Incorrect email or password."}), 401
+    gw_db.update_last_login(user["id"], guid)
+    user = gw_db.get_user_by_id(user["id"])
+    token = gw_auth.create_token(user)
+    _apply_login({"token": token, "user": gw_auth.user_public(user)})
+    return jsonify({
+        "ok": True,
+        "token": token,
+        "user": gw_auth.user_public(user),
+        "identity": _identity_payload(guid),
+        "guest_session_migrated": True,
+        "message": "Signed in to your Fusync Account.",
+    })
+
+
+@v1.get("/api/v1/auth/me")
+def v1_me():
+    _, _, user, _ = _tier_info()
+    if not user:
+        return jsonify({"ok": False, "error": "Authentication required.", "code": "auth_required"}), 401
+    return jsonify({"ok": True, "user": gw_auth.user_public(user), "identity": _identity_payload()})
+
+
+@v1.post("/api/v1/auth/logout")
+def v1_logout():
+    local_db.clear_auth_user()
+    return jsonify({"ok": True, "message": "Signed out.", "identity": _identity_payload()})
+
+
+@v1.get("/api/v1/auth/google/start")
+def v1_google_start():
+    cid = os.getenv("GOOGLE_CLIENT_ID", "").strip()
+    secret = os.getenv("GOOGLE_CLIENT_SECRET", "").strip()
+    if not (cid and secret):
+        return jsonify({
+            "ok": False,
+            "oauth_ready": False,
+            "code": "oauth_not_configured",
+            "error": "Continue with Google is OAuth-ready. Add GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET to Vercel environment variables to enable it.",
+        }), 501
+    import secrets
+    state = secrets.token_urlsafe(24)
+    gw_db.save_oauth_state(state, local_db.get_machine_guid())
+    redirect_uri = os.getenv("GOOGLE_REDIRECT_URI", f"{request.host_url.rstrip('/')}/api/v1/auth/google/callback")
+    url = (
+        "https://accounts.google.com/o/oauth2/v2/auth"
+        f"?client_id={cid}&redirect_uri={redirect_uri}"
+        "&response_type=code&scope=openid%20email%20profile"
+        f"&state={state}&prompt=select_account"
+    )
+    return jsonify({"ok": True, "oauth_ready": True, "authorization_url": url, "state": state})
+
+
+@v1.get("/api/v1/season")
+@v1.post("/api/v1/season")
+def v1_season():
+    if request.method == "POST":
+        override = str(_body().get("override") or "auto").strip().lower()
+        if override not in {"auto", "winter", "spring", "summer", "monsoon", "autumn"}:
+            return jsonify({"ok": False, "error": "Unknown season."}), 400
+        local_db.set_setting("season_override", override)
+    return jsonify({"ok": True, "season": resolve_season(local_db.get_setting("season_override", "auto"))})
+
+
+@v1.get("/api/v1/models")
+@v1.post("/api/v1/models")
+def v1_models():
+    if request.method == "POST":
+        model = str(_body().get("model") or "").strip().lower()
+        if model not in MODELS:
+            return jsonify({"ok": False, "error": "Unknown model."}), 400
+        local_db.set_setting("active_model", model)
+    tier, _, _, _ = _tier_info()
+    return jsonify({
+        "ok": True,
+        "models": list_models(_config(), is_pro=(tier == "pro")),
+        "active_model": local_db.get_setting("active_model", "chatgpt"),
+    })
+
+
+@v1.post("/api/v1/pass/activate")
+def v1_pass_activate():
+    _, err = _require_auth("pass")
+    if err:
+        return err
+    key = str(_body().get("key") or "").strip()
+    ok, norm, reason = validate_key(key)
+    if not ok:
+        return jsonify({"ok": False, "error": reason}), 400
+    user = _user_from_request()
+    if user:
+        from datetime import timedelta
+        gw_db.set_user_pass(user["id"], norm, (gw_db.utc_now() + timedelta(days=365)).isoformat())
+        _apply_login({"token": local_db.get_setting("auth_token", ""), "user": gw_auth.user_public(gw_db.get_user_by_id(user["id"]))})
+    else:
+        local_db.set_pass_state("pro", norm, duration_days=365)
+    return jsonify({"ok": True, "message": "Fusync AI Pro Pass activated.", "identity": _identity_payload()})
+
+
+@v1.post("/api/v1/pass/deactivate")
+def v1_pass_deactivate():
+    _, err = _require_auth("pass")
+    if err:
+        return err
+    user = _user_from_request()
+    if user:
+        gw_db.set_user_pass(user["id"], None, None)
+        _apply_login({"token": local_db.get_setting("auth_token", ""), "user": gw_auth.user_public(gw_db.get_user_by_id(user["id"]))})
+    local_db.reset_to_free()
+    return jsonify({"ok": True, "message": "Returned to Free tier.", "identity": _identity_payload()})
+
+
+@v1.post("/api/v1/chat/stream")
+@v1.post("/api/v1/chat")
+def v1_chat():
+    data = _body()
+    text = str(data.get("message") or data.get("text") or "").strip()
+    attachments = data.get("attachments") or []
+    tier, limits, user, _ = _tier_info()
+
+    # Progressive Auth Gate: media/documents require a Fusync Account
+    if attachments and not user:
+        feature = "vision" if any(a.get("kind") == "image" for a in attachments) else "files"
+        return _auth_wall(feature)
+    intent = parse_local_intent(text) if text else None
+    if intent and not user and intent.get("action") in {"open_app", "open_setting", "search_files", "open_path"}:
+        return _auth_wall("advanced_tools")
+    if not text and not attachments:
+        return jsonify({"ok": False, "error": "Message is empty."}), 400
+
+    usage = _usage(tier, limits, user)
+    if usage["remaining"]["messages_24h"] <= 0:
+        return jsonify({"ok": False, "error": "Message limit reached for your current tier.", "usage": usage}), 429
+
+    cid = data.get("conversation_id")
+    if cid:
+        convs = [c for c in local_db.list_conversations() if c["id"] == int(cid)]
+        if not convs:
+            cid = local_db.create_conversation("New chat")
+    else:
+        cid = local_db.create_conversation(text[:48] or "New chat")
+
+    display_text = (text + ("\n\n" if text else "") + "[Attachments: " + ", ".join(a.get("name", "attachment") for a in attachments) + "]").strip() if attachments else text
+    local_db.add_message(cid, "user", display_text)
+    local_db.log_usage("message")
+    history = local_db.get_messages(cid)[:-1]
+
+    cfg = _config()
+    model_id = str(data.get("model") or local_db.get_setting("active_model", "chatgpt")).strip().lower()
+    cat_provider, cat_model = resolve_model(model_id, cfg, is_pro=(tier == "pro"))
+    provider = cat_provider or cfg.get("primary_provider") or "openai"
+    if cat_provider and cat_model:
+        cfg[f"{cat_provider}_model"] = cat_model
+        if provider_configured(cat_provider, cfg):
+            cfg["primary_provider"] = cat_provider
+        else:
+            configured = [p for p in ("openai", "gemini", "groq", "openrouter") if provider_configured(p, cfg)]
+            if configured:
+                provider = configured[0]
+                cfg["primary_provider"] = provider
+
+    def sse(obj):
+        return "data: " + json.dumps(obj, ensure_ascii=False) + "\n\n"
+
+    def generate():
+        yield sse({"type": "start", "conversation_id": cid})
+        full = []
+        used = None
+        errored = None
+        try:
+            from backend.app import build_messages_for_provider
+            messages = build_messages_for_provider(history, text, attachments)
+            for event in stream_with_fallback(messages, cfg, preferred=provider):
+                if event.get("type") == "delta":
+                    full.append(event.get("content", ""))
+                elif event.get("type") == "meta":
+                    used = event.get("provider")
+                elif event.get("type") == "error":
+                    errored = event.get("error")
+                yield sse(event)
+        except Exception as e:
+            errored = str(e)
+            yield sse({"type": "error", "error": errored})
+
+        final_text = "".join(full).strip()
+        if not final_text and errored and "No AI provider API key" in errored:
+            final_text = (
+                "**Fusync AI is live.** Your guest session is active (15 messages/day) "
+                f"with the **{resolve_season(local_db.get_setting('season_override', 'auto'))['label']}** theme applied. "
+                "To enable live model answers, add `OPENAI_API_KEY`, `GEMINI_API_KEY`, `OPENROUTER_API_KEY`, or `GROQ_API_KEY` "
+                "to the Vercel project environment variables and redeploy. "
+                "Sign in with Fusync ID to unlock images, files, and higher limits."
+            )
+            yield sse({"type": "delta", "content": final_text})
+        if final_text:
+            local_db.add_message(cid, "assistant", final_text)
+        elif errored:
+            local_db.add_message(cid, "assistant", f"\u26a0\ufe0f {errored}")
+        yield sse({
+            "type": "final",
+            "conversation_id": cid,
+            "provider": used,
+            "usage": _usage(tier, limits, user),
+            "season": resolve_season(local_db.get_setting("season_override", "auto")),
+        })
+
+    return Response(generate(), mimetype="text/event-stream", headers={
+        "Cache-Control": "no-cache", "X-Accel-Buffering": "no", "Connection": "keep-alive"
+    })
+
+
+@v1.get("/api/v1/conversations")
+def v1_conversations():
+    return jsonify({"ok": True, "conversations": local_db.list_conversations(request.args.get("q"))})
+
+
+@v1.get("/api/v1/usage")
+def v1_usage():
+    tier, limits, user, _ = _tier_info()
+    return jsonify({"ok": True, "usage": _usage(tier, limits, user)})
+
+
+@v1.get("/api/v1/download/windows")
+@v1.get("/download/windows")
+def v1_download_windows():
+    import requests
+    try:
+        r = requests.get(f"https://api.github.com/repos/{REPO}/releases/latest", timeout=6,
+                         headers={"Accept": "application/vnd.github+json", "User-Agent": "FusyncAI"})
+        if r.ok:
+            for a in (r.json().get("assets") or []):
+                if str(a.get("name", "")).lower() == SETUP_ASSET.lower():
+                    return redirect(a["browser_download_url"], code=302)
+    except Exception:
+        pass
+    return redirect(f"https://github.com/{REPO}/releases/latest", code=302)
+
+
+# ---- Flask app composition ----
+web = Flask("fusync_web", static_folder=None)
+_original_wsgi = web.wsgi_app
+
+
+def _router(environ, start_response):
+    path = environ.get("PATH_INFO", "")
+    if path.startswith("/api/v1/"):
+        return v1.wsgi_app(environ, start_response)
+    if path.startswith("/api/"):
+        from backend.app import app as desktop_api
+        return desktop_api.wsgi_app(environ, start_response)
+    return _original_wsgi(environ, start_response)
+
+
+web.wsgi_app = _router
+
+
+@web.get("/")
+def index():
+    return send_from_directory(ROOT / "frontend", "index.html")
+
+
+@web.get("/download/windows")
+def download_windows_web():
+    return v1_download_windows()
+
+
+@web.get("/favicon.ico")
+def favicon():
+    ico = ROOT / "assets" / "fusync-ai.ico"
+    if ico.exists():
+        return send_from_directory(ROOT / "assets", "fusync-ai.ico")
+    return ("", 204)
+
+
+@web.get("/<path:filename>")
+def serve_static(filename):
+    safe = Path(filename)
+    if ".." in safe.parts or safe.is_absolute():
+        return jsonify({"ok": False, "error": "Not found"}), 404
+    if filename.startswith("assets/"):
+        candidates = [(ROOT / "assets", filename[len("assets/"):])]
+    elif filename.startswith("vendor/"):
+        candidates = [(ROOT / "frontend" / "vendor", filename[len("vendor/"):])]
+    else:
+        candidates = [
+            (ROOT / "frontend", filename),
+            (ROOT / "assets", filename),
+            (ROOT / "frontend" / "vendor", filename),
+        ]
+    for base, rel in candidates:
+        target = (base / rel).resolve()
+        try:
+            target.relative_to(base.resolve())
+        except Exception:
+            continue
+        if target.is_file():
+            return send_from_directory(base, rel)
+    return jsonify({"ok": False, "error": "Not found"}), 404
+
+
+# Vercel @vercel/python auto-detects the module-level Flask `app`.
+app = web

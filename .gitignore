@@ -1,0 +1,40 @@
+# Environments & secrets
+.env
+.env.*
+!.env.example
+*.key
+jwt_secret.key
+
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+*.pyd
+*.egg-info/
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+
+# Local databases & runtime data
+*.db
+*.db-shm
+*.db-wal
+data/
+*.log
+
+# Build artifacts
+dist/
+build/
+*.spec
+*.exe
+*.msi
+
+# Node / Vercel
+node_modules/
+.vercel/
+.now/
+
+# OS
+.DS_Store
+Thumbs.db
