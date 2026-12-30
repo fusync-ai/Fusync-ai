@@ -245,6 +245,7 @@ def v1_health():
 
 
 @v1.post("/api/v1/device/handshake")
+@v1.post("/api/v1/auth/guest")
 def v1_handshake():
     data = _body()
     guid = str(data.get("machine_guid") or data.get("device_id") or local_db.get_machine_guid()).strip()[:128]
@@ -375,6 +376,7 @@ def v1_models():
 
 
 @v1.post("/api/v1/pass/activate")
+@v1.post("/api/v1/auth/pass/activate")
 def v1_pass_activate():
     _, err = _require_auth("pass")
     if err:
@@ -394,6 +396,7 @@ def v1_pass_activate():
 
 
 @v1.post("/api/v1/pass/deactivate")
+@v1.post("/api/v1/auth/pass/deactivate")
 def v1_pass_deactivate():
     _, err = _require_auth("pass")
     if err:
