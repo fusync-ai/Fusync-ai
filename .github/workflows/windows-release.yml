@@ -1,0 +1,33 @@
+name: Fusync AI Windows 11 Release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+jobs:
+  build-installer:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install desktop dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r backend/requirements.txt -r gateway_server/requirements.txt pywebview pystray pillow pynput pyinstaller requests
+      - name: Build Fusync-AI-Setup.exe
+        run: |
+          pyinstaller --noconfirm --clean --name "Fusync-AI-Setup" --windowed --icon "assets\fusync-ai.ico" --add-data "frontend;frontend" --add-data "assets;assets" --add-data ".env.example;." --add-data "PASS_KEYS.md;." --hidden-import backend.app --hidden-import backend.db --hidden-import backend.providers --hidden-import backend.actions --hidden-import backend.passkeys --hidden-import backend.models_catalog --hidden-import gateway_server.app --hidden-import gateway_server.db --hidden-import gateway_server.auth --hidden-import desktop_app.seasonal --hidden-import desktop_app.auth_client --hidden-import desktop_app.desktop --hidden-import pynput.keyboard._win32 --hidden-import pynput.mouse._win32 --hidden-import pystray._win32 --collect-submodules webview desktop_main.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Fusync-AI-Setup
+          path: dist/Fusync-AI-Setup/Fusync-AI-Setup.exe
+      - name: Attach to GitHub Release
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/Fusync-AI-Setup/Fusync-AI-Setup.exe
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

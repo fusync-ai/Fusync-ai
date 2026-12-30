@@ -1,0 +1,48 @@
+name: Fusync AI Cloud Verify & Deploy
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install serverless dependencies
+        run: pip install -r requirements.txt
+      - name: Syntax & serverless smoke test
+        env:
+          VERCEL: '1'
+          FUSYNC_DATA_DIR: /tmp/fusync_ci_data
+        run: |
+          python -m py_compile api/index.py backend/*.py gateway_server/*.py desktop_app/*.py
+          python -c "import sys; sys.path.insert(0,'api'); import index as m; c=m.app.test_client(); assert c.get('/').status_code==200; assert c.get('/api/v1/health').status_code==200; assert c.post('/api/v1/device/handshake',json={'machine_guid':'CI'}).status_code==200; assert 'Download Desktop' in c.get('/').get_data(as_text=True); print('FUSYNC CI OK')"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Check frontend JS
+        run: node --check frontend/app.js
+
+  deploy-vercel:
+    needs: verify
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.VERCEL_PROJECT_ID != ''
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Deploy to Vercel Production
+        run: npx vercel deploy --prod --yes --token "$VERCEL_TOKEN" --scope "$VERCEL_SCOPE"
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          VERCEL_SCOPE: ${{ vars.VERCEL_SCOPE || 'tanvir-hassan-01' }}
+          VERCEL_ORG_ID: ${{ vars.VERCEL_ORG_ID }}
+          VERCEL_PROJECT_ID: ${{ vars.VERCEL_PROJECT_ID }}
