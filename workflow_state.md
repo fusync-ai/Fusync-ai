@@ -1,34 +1,30 @@
-# Workflow State — Fusync AI (Multi-Provider Setup)
+# Workflow State — Fusync AI (Clean Consumer Settings Menu)
 
 ## Objective
-Configure the full multi-provider AI setup end-to-end (ChatGPT, Gemini, Claude, Grok, Nova with automatic fallback via a single provider manager), no secret exposure, quotas > 0, no "add API key" prompts; commit/push to main on https://github.com/fusync-ai/Fusync-ai.git; deploy via `vercel --prod --yes`; verify `/api/v1/health` and `/api/v1/chat/stream`; output final variable/status table.
+Completely remove the old "CONFIGURATION / Settings" API-key modal (AI Provider & Keys, key inputs, primary provider dropdown, manual model boxes) so end-users never see API key/provider configuration anywhere in the UI. Replace with a clean glassmorphic **Fusync Settings** popover triggered by bottom-left `⚙` containing only Account (Usage Limits, Manage Pro Pass), Preferences (Theme Light/Dark/System, Keyboard Shortcuts `Alt + Space` / `Ctrl + /`, Launch on Windows Startup), and Data & Privacy (Clear Chat History, Sign Out when logged in). Keep `Download Desktop`, hidden season pill, real Google account picker (`prompt=select_account`), and guest upload quota > 0. Commit, push to `main`, deploy to Vercel production, verify live site.
 
 ## Completed steps
-- Unified provider manager `backend/providers.py`: 7 vendor keys + AWS Bedrock SigV4 (`AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN`, `AWS_REGION`, `BEDROCK_MODEL_ID`), `PROVIDER_ORDER_DEFAULT` fallback chain, `provider_availability()` boolean-only map, redacted errors, generic "temporarily unavailable" message when no keys set.
-- `backend/models_catalog.py`: `MODEL_ROUTES` for ChatGPT/Gemini/Claude/Grok/Nova, env-aware `configured` flags and `resolve_model`.
-- `api/index.py`: health exposes `providers.availability` booleans only, removed env-key list from chat fallback text, removed "No AI provider API key" user prompt, 503 when no provider configured, fixed SSE termination on Vercel by removing explicit `Connection: keep-alive`.
-- `backend/app.py`: same 503 guard, imports `provider_availability`, SSE header fix.
-- `frontend/app.js` + `frontend/index.html`: removed "• add key" provider pill hints, "Add API key first" onboarding button and its handler, "Check your API key/provider in Settings" text, and end-user key-setup note; added Bedrock primary provider option.
-- `.env.example`: documents AWS Bedrock vars and Google OAuth vars.
-- Local checks: `python -m compileall`, `node --check frontend/app.js`, `fusync_smoke.py`, `fusync_gw_smoke.py`, `fusync_provider_smoke.py` all pass (`SMOKE_OK`, `GW_SMOKE_OK`, `PROVIDER_SMOKE_OK`).
-- Git commits pushed to `origin/main`: `cbf9b6b`, `3556a85`, `4457e6f`, `40300fa` (authenticated as `fusync-ai`; `4db7d06..40300fa main -> main`, upstream tracking set).
-- Vercel production deploy READY: `https://fusync-ai-seven.vercel.app` (project `md-tanvir-hassan1/fusync-ai`). Verified `GET /api/v1/health` 200 (`uploads_per_day: 3`, boolean `providers.availability`, no secrets) and `POST /api/v1/chat/stream` 200 SSE with clean termination (`CURL_EXIT=0`, no key-setup prompt).
+- `frontend/index.html`: deleted entire `#settingsModal` and all `sk-...`/`AIza...`/`gsk_...`/`sk-or-...` key inputs, provider selector, and manual model fields; expanded `#sidebarSettingsMenu` into structured consumer-only menu with `#menuUsageLimits`, `#usageLimitsDetail`, `#popoverUsageShort`, `#popoverMsgRemaining`, `#popoverUploadRemaining`, `#menuManagePass`, theme switcher, shortcuts (`Alt + Space`, `Ctrl + /`), `#settingLaunchStartup`, `#menuClearHistory`, `#menuSignOut`; changed `modelMeta` to "Server-managed AI • No key setup needed".
+- `frontend/app.js`: removed `openSettingsModal`, `saveSettings`, key form apply/save, and `primary_provider` UI fallback; added `saveStartupPreference`, usage-remaining popover rendering, `menuUsageLimits` expand toggle, `Ctrl + /` shortcut, hide `menuSignOut` for guests, and fixed `isGuest` TDZ in `applyIdentity`.
+- `frontend/styles.css`: removed settings-modal/provider-block CSS and dead light-theme selectors; restyled `#sidebarSettingsMenu` as balanced glassmorphic popover using theme variables (works in Light / Dark / System).
+- `backend/app.py`: `SAFE_SETTING_KEYS` limited to `launch_on_startup`, `onboarding_done`, `theme_accent`, `season_override`, `active_model`; removed `_mask_key`, `KEY_SETTING_NAMES`, `*_masked` / `*_set` responses and key writes from `/api/settings`; provider keys now come only from server env vars.
+- `api/index.py`: removed `env_keys` from `/api/v1/health` and unused `ENV_KEY_MAP` import.
+- `README.md`: updated settings/season pill documentation.
+- Local checks: `node --check frontend/app.js`, `python -m compileall`, ID consistency check (0 missing), `fusync_smoke.py` (`SMOKE_OK` incl. no key fields in HTML/API), `fusync_gw_smoke.py` (`GW_SMOKE_OK`), `fusync_provider_smoke.py` (`PROVIDER_SMOKE_OK`).
 
 ## Current step
-- Awaiting user-supplied API keys (none provided yet) to set via `vercel env add <NAME> production` and redeploy.
+- Commit, push to `origin/main`, and deploy production on Vercel.
 
 ## Exact next action
-- When keys are supplied: `vercel env add <NAME> production` for each, `vercel --prod --yes`, then recheck `/api/v1/health` (expect `configured` non-empty and `fallback_ready: true`) and `/api/v1/chat/stream` (expect live `delta` events).
+- `git add . && git commit -m "Remove API key settings UI and replace with clean user settings menu"` (PowerShell: separate commands with `;`), `git push origin main`, then `vercel --prod --yes` and verify live HTML/API has no key fields.
 
 ## Key file paths
-- backend/providers.py, backend/models_catalog.py, backend/app.py, backend/db.py
-- api/index.py, frontend/app.js, frontend/index.html, frontend/styles.css
-- gateway_server/app.py, desktop_app/auth_client.py, .github/workflows/build-windows.yml
-- .gitignore, .env.example, workflow_state.md
+- frontend/index.html, frontend/app.js, frontend/styles.css
+- backend/app.py, api/index.py, README.md, workflow_state.md
 
 ## Missing assets / blockers
-- Vercel CLI authenticated as `tanvirhassan7242-2302`, team `md-tanvir-hassan1` (no scope named `tanvir-hassan-01`); `vercel env ls` shows zero env vars on `md-tanvir-hassan1/fusync-ai`.
-- All 7 AI provider keys, AWS Bedrock vars, and Google OAuth vars are unset locally and on Vercel; live health shows `configured: []`, `fallback_ready: false`.
+- Vercel CLI authenticated as `tanvirhassan7242-2302`, team scope `md-tanvir-hassan1` (no scope literally named `tanvir-hassan-01`); project `md-tanvir-hassan1/fusync-ai` deployed at `https://fusync-ai-seven.vercel.app`.
+- AI provider keys and Google OAuth vars are server-side env vars only (not set by this task).
 
 ## Last verified result
-- `git push -u origin main` exit 0 (`4db7d06..40300fa`), `git log -1`: `40300fa`. Vercel `GET /api/v1/health` 200 and `POST /api/v1/chat/stream` 200 SSE (`CURL_EXIT=0`, clean stream end, no key-setup prompt). `PROVIDER_SMOKE_OK` confirms env fallback via OpenRouter/Bedrock.
+- `SMOKE_OK`, `GW_SMOKE_OK`, `PROVIDER_SMOKE_OK`; guest limits `15 messages/24h`, `3 uploads/day`; Google start URL includes `prompt=select_account`; `/api/settings` returns only consumer keys and ignores POSTed API keys.

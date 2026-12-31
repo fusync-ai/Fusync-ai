@@ -81,48 +81,56 @@
           </button>
           <button class="icon-btn gear-btn" id="settingsGearBtn" type="button" title="Settings" aria-label="Settings" aria-expanded="false" aria-controls="sidebarSettingsMenu">⚙</button>
 
-          <div class="settings-popover hidden" id="sidebarSettingsMenu" role="menu" aria-label="Fusync settings">
+          <div class="settings-popover hidden" id="sidebarSettingsMenu" role="menu" aria-label="Fusync Settings">
             <div class="settings-popover-head">
               <div class="eyebrow">Fusync Settings</div>
               <div class="tiny muted" id="settingsPopoverEmail">Guest session on this PC</div>
             </div>
 
             <div class="settings-popover-section">
-              <div class="popover-section-label">Usage limits</div>
-              <div class="popover-usage" id="popoverUsage">Messages 0 / 15 • Uploads 0 / 3</div>
+              <div class="popover-section-label">Account</div>
+              <button class="popover-item" id="menuUsageLimits" type="button" role="menuitem" aria-expanded="false" aria-controls="usageLimitsDetail">
+                <span class="popover-icon">▤</span><span>Usage Limits</span>
+                <span class="popover-value" id="popoverUsageShort">—</span>
+              </button>
+              <div class="usage-detail hidden" id="usageLimitsDetail">
+                <div class="usage-detail-row"><span>Messages remaining (24h)</span><strong id="popoverMsgRemaining">—</strong></div>
+                <div class="usage-detail-row"><span>File / image uploads remaining (today)</span><strong id="popoverUploadRemaining">—</strong></div>
+              </div>
+              <button class="popover-item" id="menuManagePass" type="button" role="menuitem">
+                <span class="popover-icon">✦</span><span>Manage Pro Pass</span><span class="popover-chevron">›</span>
+              </button>
             </div>
 
-            <button class="popover-item" id="menuManagePass" type="button" role="menuitem">
-              <span class="popover-icon">✦</span><span>Manage Pro Pass</span><span class="popover-chevron">›</span>
-            </button>
-
             <div class="settings-popover-section">
-              <div class="popover-section-label">Theme</div>
+              <div class="popover-section-label">Preferences</div>
+              <div class="popover-sublabel">Theme</div>
               <div class="theme-switcher" id="themeSwitcher" role="group" aria-label="Color theme">
                 <button type="button" class="theme-option" data-theme="light">☀ Light</button>
                 <button type="button" class="theme-option" data-theme="dark">☾ Dark</button>
                 <button type="button" class="theme-option" data-theme="system">◐ System</button>
               </div>
-            </div>
-
-            <div class="settings-popover-section">
-              <div class="popover-section-label">Keyboard shortcuts</div>
+              <div class="popover-sublabel popover-sublabel-spaced">Keyboard Shortcuts</div>
               <ul class="shortcut-list">
-                <li><span>New chat</span><span><kbd>Ctrl</kbd> + <kbd>N</kbd></span></li>
-                <li><span>Search chats</span><span><kbd>Ctrl</kbd> + <kbd>K</kbd></span></li>
-                <li><span>Send message</span><span><kbd>Enter</kbd></span></li>
-                <li><span>New line</span><span><kbd>Shift</kbd> + <kbd>Enter</kbd></span></li>
-                <li><span>Toggle dock (PC)</span><span><kbd>Alt</kbd> + <kbd>Space</kbd></span></li>
-                <li><span>Close menu</span><span><kbd>Esc</kbd></span></li>
+                <li><span>Open Fusync AI (PC)</span><span><kbd>Alt</kbd> + <kbd>Space</kbd></span></li>
+                <li><span>Settings menu</span><span><kbd>Ctrl</kbd> + <kbd>/</kbd></span></li>
               </ul>
+              <label class="popover-toggle">
+                <span class="popover-toggle-text">
+                  <span>Launch on Windows Startup</span>
+                  <span class="tiny muted">Desktop app only</span>
+                </span>
+                <span class="switch"><input type="checkbox" id="settingLaunchStartup"><span class="slider"></span></span>
+              </label>
             </div>
 
-            <div class="popover-footer">
+            <div class="settings-popover-section settings-popover-section-last">
+              <div class="popover-section-label">Data &amp; Privacy</div>
               <button class="popover-item danger" id="menuClearHistory" type="button" role="menuitem">
-                <span class="popover-icon">⌫</span><span>Clear history</span>
+                <span class="popover-icon">⌫</span><span>Clear Chat History</span>
               </button>
-              <button class="popover-item danger" id="menuSignOut" type="button" role="menuitem">
-                <span class="popover-icon">⏻</span><span>Sign out</span>
+              <button class="popover-item danger hidden" id="menuSignOut" type="button" role="menuitem">
+                <span class="popover-icon">⏻</span><span>Sign Out</span>
               </button>
             </div>
           </div>
@@ -235,7 +243,7 @@
         </div>
         <div class="composer-meta">
           <span class="muted tiny">Fusync AI can make mistakes. Check important information.</span>
-          <span class="muted tiny" id="modelMeta">Local-first • Your keys, your control</span>
+          <span class="muted tiny" id="modelMeta">Server-managed AI • No key setup needed</span>
         </div>
       </div>
     </main>
@@ -269,103 +277,6 @@
         <button class="btn-primary" id="onboardingStartBtn">Get started</button>
       </div>
       <p class="tiny muted onboard-note">Tip: Press <span class="kbd">Alt</span> + <span class="kbd">Space</span> anytime to open Fusync AI. Start chatting instantly as Guest (15 messages/day); sign in with Fusync ID for images, files, and higher limits.</p>
-    </div>
-  </div>
-
-  <!-- Settings Modal -->
-  <div class="modal-overlay" id="settingsModal">
-    <div class="modal settings-modal">
-      <div class="modal-header">
-        <div>
-          <div class="eyebrow">Configuration</div>
-          <h2>Settings</h2>
-        </div>
-        <button class="icon-btn ghost" data-close-modal="settingsModal"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
-      </div>
-      <div class="modal-body settings-grid">
-        <div class="settings-section">
-          <h3>AI Provider & Keys</h3>
-          <p class="muted tiny">Keys are stored locally on this PC in the Fusync AI database. The app automatically falls back to another configured provider if one fails or hits a rate limit.</p>
-          <label class="field">
-            <span>Primary provider</span>
-            <select id="settingPrimaryProvider">
-              <option value="openai">OpenAI</option>
-              <option value="gemini">Google Gemini</option>
-              <option value="anthropic">Anthropic</option>
-              <option value="xai">xAI</option>
-              <option value="groq">Groq</option>
-              <option value="openrouter">OpenRouter</option>
-              <option value="freellm">FreeLLMAPI</option>
-              <option value="bedrock">Amazon Nova (Bedrock)</option>
-            </select>
-          </label>
-          <div class="provider-block">
-            <div class="provider-block-head"><span class="provider-name">OpenAI</span><span class="tiny muted" id="openaiKeyStatus"></span></div>
-            <label class="field"><span>API key</span><input id="settingOpenaiKey" type="password" placeholder="sk-..." autocomplete="off" /></label>
-            <label class="field"><span>Model</span><input id="settingOpenaiModel" type="text" placeholder="gpt-4o-mini" /></label>
-          </div>
-          <div class="provider-block">
-            <div class="provider-block-head"><span class="provider-name">Google Gemini</span><span class="tiny muted" id="geminiKeyStatus"></span></div>
-            <label class="field"><span>API key</span><input id="settingGeminiKey" type="password" placeholder="AIza..." autocomplete="off" /></label>
-            <label class="field"><span>Model</span><input id="settingGeminiModel" type="text" placeholder="gemini-1.5-flash" /></label>
-          </div>
-          <div class="provider-block">
-            <div class="provider-block-head"><span class="provider-name">Groq</span><span class="tiny muted" id="groqKeyStatus"></span></div>
-            <label class="field"><span>API key</span><input id="settingGroqKey" type="password" placeholder="gsk_..." autocomplete="off" /></label>
-            <label class="field"><span>Model</span><input id="settingGroqModel" type="text" placeholder="llama-3.1-8b-instant" /></label>
-          </div>
-          <div class="provider-block">
-            <div class="provider-block-head"><span class="provider-name">OpenRouter</span><span class="tiny muted" id="openrouterKeyStatus"></span></div>
-            <label class="field"><span>API key</span><input id="settingOpenrouterKey" type="password" placeholder="sk-or-..." autocomplete="off" /></label>
-            <label class="field"><span>Model</span><input id="settingOpenrouterModel" type="text" placeholder="openai/gpt-4o-mini" /></label>
-          </div>
-          <div class="provider-block">
-            <div class="provider-block-head"><span class="provider-name">Anthropic</span><span class="tiny muted" id="anthropicKeyStatus"></span></div>
-            <label class="field"><span>API key</span><input id="settingAnthropicKey" type="password" placeholder="sk-ant-..." autocomplete="off" /></label>
-            <label class="field"><span>Model</span><input id="settingAnthropicModel" type="text" placeholder="claude-3-5-haiku-latest" /></label>
-          </div>
-          <div class="provider-block">
-            <div class="provider-block-head"><span class="provider-name">xAI</span><span class="tiny muted" id="xaiKeyStatus"></span></div>
-            <label class="field"><span>API key</span><input id="settingXaiKey" type="password" placeholder="xai-..." autocomplete="off" /></label>
-            <label class="field"><span>Model</span><input id="settingXaiModel" type="text" placeholder="grok-3-mini" /></label>
-          </div>
-          <div class="provider-block">
-            <div class="provider-block-head"><span class="provider-name">FreeLLMAPI</span><span class="tiny muted" id="freellmKeyStatus"></span></div>
-            <label class="field"><span>Unified key</span><input id="settingFreellmKey" type="password" placeholder="freellmapi-..." autocomplete="off" /></label>
-            <label class="field"><span>Model</span><input id="settingFreellmModel" type="text" placeholder="auto" /></label>
-          </div>
-          <p class="muted tiny">Providers are configured server-side with automatic fallback; no end-user key setup is required. Keys never leave the server.</p>
-        </div>
-        <div class="settings-section">
-          <h3>App</h3>
-          <label class="toggle-field">
-            <div>
-              <div class="toggle-label">Launch on Windows startup</div>
-              <div class="tiny muted">Start Fusync AI automatically when you sign in.</div>
-            </div>
-            <label class="switch"><input type="checkbox" id="settingLaunchStartup"><span class="slider"></span></label>
-          </label>
-          <div class="settings-note">
-            <div class="settings-note-title">Hotkey</div>
-            <div class="tiny muted">Press <span class="kbd">Alt</span> + <span class="kbd">Space</span> to show/hide the Fusync AI panel. Use the tray icon for full window and quit options.</div>
-          </div>
-          <div class="settings-note">
-            <div class="settings-note-title">Privacy & safety</div>
-            <div class="tiny muted">Fusync AI stores chats locally in SQLite on this PC. PC actions (open app, open settings, open file) are allowlisted and require confirmation in chat.</div>
-          </div>
-          <div class="settings-note">
-            <div class="settings-note-title">About</div>
-            <div class="tiny muted">Fusync AI for Fusync All-in-One PCs. Version 1.0.0 (OEM).</div>
-          </div>
-        </div>
-      </div>
-      <div class="modal-footer">
-        <div class="tiny muted" id="settingsSaveStatus"></div>
-        <div class="modal-footer-actions">
-          <button class="btn-ghost" data-close-modal="settingsModal">Close</button>
-          <button class="btn-primary" id="saveSettingsBtn">Save settings</button>
-        </div>
-      </div>
     </div>
   </div>
 

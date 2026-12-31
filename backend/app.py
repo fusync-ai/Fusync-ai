@@ -143,20 +143,10 @@ def download_windows():
     return Response(FALLBACK_DOWNLOAD_HTML, mimetype="text/html", status=200)
 
 
-# --- Settings ---
-KEY_SETTING_NAMES = {
-    "openai_api_key", "gemini_api_key", "openrouter_api_key", "groq_api_key",
-    "anthropic_api_key", "xai_api_key", "freellmapi_key",
-}
+# --- Consumer settings only ---
+# AI provider keys are read from server/Vercel environment variables only.
+# No API key, provider selection, or model configuration is exposed or writable via the API.
 SAFE_SETTING_KEYS = {
-    "primary_provider",
-    "openai_api_key", "openai_model",
-    "gemini_api_key", "gemini_model",
-    "openrouter_api_key", "openrouter_model",
-    "groq_api_key", "groq_model",
-    "anthropic_api_key", "anthropic_model",
-    "xai_api_key", "xai_model",
-    "freellmapi_key", "freellm_model",
     "launch_on_startup", "onboarding_done", "theme_accent",
     "season_override", "active_model",
 }
@@ -188,21 +178,9 @@ def require_auth(feature):
     return None, auth_wall(feature)
 
 
-def _mask_key(v):
-    if not v:
-        return ""
-    if len(v) < 8:
-        return "*" * len(v)
-    return v[:4] + "*" * (len(v) - 8) + v[-4:]
-
-
 def safe_settings(cfg):
-    """Server-side settings view: key values are never sent to the client."""
-    out = {k: v for k, v in cfg.items() if k not in KEY_SETTING_NAMES}
-    for k in KEY_SETTING_NAMES:
-        out[k + "_masked"] = _mask_key(cfg.get(k, ""))
-        out[k + "_set"] = bool((cfg.get(k) or "").strip())
-    return out
+    """Return only user-facing settings; no provider keys or key status fields."""
+    return {k: cfg.get(k, "") for k in SAFE_SETTING_KEYS}
 
 
 @app.get("/api/settings")
@@ -213,17 +191,11 @@ def api_get_settings():
 @app.post("/api/settings")
 def api_save_settings():
     data = request.get_json(force=True) or {}
-    current = get_config()
     for k, v in data.items():
         if k not in SAFE_SETTING_KEYS:
             continue
-        value = "" if v is None else str(v).strip()
-        if k in KEY_SETTING_NAMES:
-            # Blank or masked placeholder means "keep the existing/env key".
-            if not value or value == current.get(k + "_masked"):
-                continue
-        set_setting(k, value)
-    # handle startup toggle
+        set_setting(k, "" if v is None else str(v).strip())
+    # handle startup toggle (Desktop app only; no-op on serverless)
     if "launch_on_startup" in data:
         try:
             set_startup_enabled(str(data["launch_on_startup"]).lower() == "true")

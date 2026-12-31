@@ -100,7 +100,7 @@ Select **ChatGPT / Gemini / Claude / Grok / Nova** in the toolbar. Claude, Grok,
 2. **Progressive Auth Gate:** as Guest, click the paperclip (image or document), drag-and-drop a file, click **Ask about my screen**, or click **Activate Pass** in **My Pass**. Each opens the **Fusync ID** modal explaining why sign-in is required.
 3. **Register / Sign in:** switch to **Create Account**, enter an email + 8+ character password, submit. The modal closes, the profile badge becomes **Verified Fusync User**, limits become `25 messages/day` and `5 uploads/day`, your active guest chat is preserved, and image/file tools now work.
 4. **Pro Pass:** sign in, open **My Pass**, paste a key from `PASS_KEYS.md`, click **Activate Pass**. Badge becomes **Pro Pass** (`500 messages/day`, `50 uploads/day`) and **Ask about my screen** unlocks. **Remove Pass** returns to signed-in Free.
-5. **Seasonal theme:** the pill shows the detected season + `Auto` (e.g., `❄ Winter • Auto` on Dec 30). Click it to preview Summer, Monsoon, Autumn, Winter, or Spring, or choose **✦ Auto-Season** to resume calendar detection.
+5. **Settings menu:** click the `⚙` gear next to the profile at the bottom-left to open **Fusync Settings** (Usage Limits, Manage Pro Pass, Theme: Light/Dark/System, Keyboard Shortcuts `Alt + Space` and `Ctrl + /`, Launch on Windows Startup, Clear Chat History, Sign Out). Seasonal detection runs silently in the background with no season pill in the header.
 6. **Google OAuth hook:** with `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` configured in `.env`, **Continue with Google** redirects through the gateway's real OAuth2 flow. Without credentials it returns a clear `501` OAuth-ready message instead of a broken button.
 
 ## Vercel Cloud Deployment (Serverless)

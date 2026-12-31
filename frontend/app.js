@@ -140,6 +140,7 @@
   function applyIdentity(identity) {
     if (!identity) return;
     state.identity = identity;
+    const isGuest = !identity.authenticated;
     const badge = $("profileBadge");
     const role = identity.role || 'guest';
     badge.className = `profile-badge ${role === 'pro' ? 'pro' : role === 'user' ? 'verified' : 'guest'}`;
@@ -152,9 +153,9 @@
     $("settingsPopoverEmail").textContent = isGuest
       ? 'Guest session on this PC'
       : (identity.user?.email || 'Fusync Account');
+    $("menuSignOut").classList.toggle('hidden', isGuest);
     $("authMachineId").textContent = (identity.machine_guid || '').slice(0, 18) + '…';
 
-    const isGuest = !identity.authenticated;
     $("accountMenuName").textContent = isGuest ? 'Guest Session' : (identity.user?.display_name || 'Fusync User');
     $("accountMenuSub").textContent = isGuest
       ? `Hardware-bound • ${identity.usage?.limits?.messages_24h || 15} messages/day`
@@ -869,9 +870,13 @@
     const msgLimit = usage.limits?.messages_24h || (usage.authenticated ? 25 : 15);
     const upUsed = usage.used?.uploads_today || 0;
     const upLimit = usage.limits?.uploads_per_day ?? 3;
+    const msgRemaining = Math.max(0, usage.remaining?.messages_24h ?? (msgLimit - msgUsed));
+    const upRemaining = Math.max(0, usage.remaining?.uploads_today ?? (upLimit - upUsed));
     $("msgUsageText").textContent = `${msgUsed} / ${msgLimit}`;
     $("uploadUsageText").textContent = `${upUsed} / ${upLimit}`;
-    $("popoverUsage").textContent = `Messages ${msgUsed} / ${msgLimit} • Uploads ${upUsed} / ${upLimit}`;
+    $("popoverUsageShort").textContent = `${msgRemaining} msg • ${upRemaining} files left`;
+    $("popoverMsgRemaining").textContent = `${msgRemaining} / ${msgLimit}`;
+    $("popoverUploadRemaining").textContent = `${upRemaining} / ${upLimit}`;
     const msgPct = Math.min(100, (msgUsed / Math.max(1, msgLimit)) * 100);
     const upPct = Math.min(100, (upUsed / Math.max(1, upLimit)) * 100);
     const msgBar = $("msgBar");
@@ -931,78 +936,39 @@
     } catch (e) { /* ignore */ }
   }
 
+  // Consumer settings only: AI provider keys are managed silently on the server.
   async function loadSettings() {
     try {
       const data = await api('/api/settings');
       state.settings = data.settings || {};
       applySettingsToForm();
-      updateProviderPillFromSettings();
+      updateProviderPillFromModel();
     } catch (e) {
       console.error(e);
     }
   }
 
-  function updateProviderPillFromSettings() {
+  function updateProviderPillFromModel() {
     const m = (state.models || []).find(x => x.id === state.activeModel);
     if (m) setProviderPill(`${m.label}`, '');
-    else setProviderPill(`Provider: ${state.settings.primary_provider || 'openai'}`, '');
   }
 
   function applySettingsToForm() {
     const s = state.settings || {};
-    $("settingPrimaryProvider").value = s.primary_provider || 'openai';
-    $("settingOpenaiKey").value = s.openai_api_key || '';
-    $("settingOpenaiModel").value = s.openai_model || 'gpt-4o-mini';
-    $("settingGeminiKey").value = s.gemini_api_key || '';
-    $("settingGeminiModel").value = s.gemini_model || 'gemini-1.5-flash';
-    $("settingGroqKey").value = s.groq_api_key || '';
-    $("settingGroqModel").value = s.groq_model || 'llama-3.1-8b-instant';
-    $("settingOpenrouterKey").value = s.openrouter_api_key || '';
-    $("settingOpenrouterModel").value = s.openrouter_model || 'openai/gpt-4o-mini';
-    $("settingAnthropicKey").value = s.anthropic_api_key || '';
-    $("settingAnthropicModel").value = s.anthropic_model || 'claude-3-5-haiku-latest';
-    $("settingXaiKey").value = s.xai_api_key || '';
-    $("settingXaiModel").value = s.xai_model || 'grok-3-mini';
-    $("settingFreellmKey").value = s.freellmapi_key || '';
-    $("settingFreellmModel").value = s.freellm_model || 'auto';
     $("settingLaunchStartup").checked = String(s.launch_on_startup).toLowerCase() === 'true';
-    const keyStatus = (field) => {
-      const el = $(field + 'KeyStatus');
-      if (el) el.textContent = s[field + '_set'] ? 'Key active' : 'Not set';
-    };
-    ['openai', 'gemini', 'groq', 'openrouter', 'anthropic', 'xai', 'freellm'].forEach(keyStatus);
   }
 
-  async function saveSettings() {
-    const payload = {
-      primary_provider: $("settingPrimaryProvider").value,
-      openai_api_key: $("settingOpenaiKey").value.trim(),
-      openai_model: $("settingOpenaiModel").value.trim() || 'gpt-4o-mini',
-      gemini_api_key: $("settingGeminiKey").value.trim(),
-      gemini_model: $("settingGeminiModel").value.trim() || 'gemini-1.5-flash',
-      groq_api_key: $("settingGroqKey").value.trim(),
-      groq_model: $("settingGroqModel").value.trim() || 'llama-3.1-8b-instant',
-      openrouter_api_key: $("settingOpenrouterKey").value.trim(),
-      openrouter_model: $("settingOpenrouterModel").value.trim() || 'openai/gpt-4o-mini',
-      anthropic_api_key: $("settingAnthropicKey").value.trim(),
-      anthropic_model: $("settingAnthropicModel").value.trim() || 'claude-3-5-haiku-latest',
-      xai_api_key: $("settingXaiKey").value.trim(),
-      xai_model: $("settingXaiModel").value.trim() || 'grok-3-mini',
-      freellmapi_key: $("settingFreellmKey").value.trim(),
-      freellm_model: $("settingFreellmModel").value.trim() || 'auto',
-      launch_on_startup: $("settingLaunchStartup").checked ? 'true' : 'false',
-    };
-    $("settingsSaveStatus").textContent = 'Saving...';
+  async function saveStartupPreference(enabled) {
     try {
-      const data = await api('/api/settings', { method: 'POST', body: JSON.stringify(payload) });
-      state.settings = { ...state.settings, ...payload, ...(data.settings || {}) };
-      $("settingsSaveStatus").textContent = 'Settings saved.';
-      toast('Settings saved.', 'success');
-      await loadSettings(); // refresh masked statuses
-      setTimeout(() => { $("settingsSaveStatus").textContent = ''; }, 2000);
+      const data = await api('/api/settings', {
+        method: 'POST',
+        body: JSON.stringify({ launch_on_startup: enabled ? 'true' : 'false' }),
+      });
+      state.settings = { ...state.settings, ...(data.settings || {}) };
+      toast(enabled ? 'Launch on Windows Startup enabled.' : 'Launch on Windows Startup disabled.', 'success');
     } catch (e) {
-      $("settingsSaveStatus").textContent = 'Save failed.';
-      toast(e.message || 'Failed to save settings', 'error');
+      $("settingLaunchStartup").checked = !enabled;
+      toast(e.message || 'Could not update startup preference', 'error');
     }
   }
 
@@ -1060,7 +1026,6 @@
     });
   }
 
-  function openSettingsModal() { loadSettings().then(() => openModal('settingsModal')); }
   function openPassModal() { refreshUsage().then(() => openModal('passModal')); }
   async function syncChatHistory() {
     if (gateAuth('sync', syncChatHistory)) return;
@@ -1144,9 +1109,16 @@
     document.querySelectorAll('.theme-option').forEach(btn => {
       btn.addEventListener('click', () => applyTheme(btn.dataset.theme || 'dark'));
     });
+    $("menuUsageLimits").addEventListener('click', () => {
+      const detail = $("usageLimitsDetail");
+      const open = detail.classList.contains('hidden');
+      detail.classList.toggle('hidden', !open);
+      $("menuUsageLimits").setAttribute('aria-expanded', String(open));
+    });
     $("menuManagePass").addEventListener('click', () => { closeSettingsPopover(); openPassModal(); });
     $("menuClearHistory").addEventListener('click', () => { closeSettingsPopover(); clearHistory(); });
     $("menuSignOut").addEventListener('click', () => { closeSettingsPopover(); signOut(); });
+    $("settingLaunchStartup").addEventListener('change', (e) => saveStartupPreference(e.target.checked));
 
     // Model selector
     $("modelSelect").addEventListener('change', async (e) => {
@@ -1162,7 +1134,6 @@
     $("newChatBtn").addEventListener('click', createNewChat);
     $("openPassFromUsage").addEventListener('click', openPassModal);
     $("limitUpgradeBtn").addEventListener('click', openPassModal);
-    $("saveSettingsBtn").addEventListener('click', saveSettings);
     $("activatePassBtn").addEventListener('click', activatePass);
     $("deactivatePassBtn").addEventListener('click', deactivatePass);
     $("deleteChatBtn").addEventListener('click', deleteActiveChat);
@@ -1218,6 +1189,7 @@
     document.addEventListener('keydown', (e) => {
       if (e.ctrlKey && e.key.toLowerCase() === 'k') { e.preventDefault(); $("chatSearch").focus(); }
       if (e.ctrlKey && e.key.toLowerCase() === 'n') { e.preventDefault(); createNewChat(); }
+      if (e.ctrlKey && e.key === '/') { e.preventDefault(); toggleSettingsPopover(); }
       if (e.key === 'Escape') {
         document.querySelectorAll('.modal-overlay.show').forEach(m => {
           if (m.id === 'confirmModal') closeConfirm(false);

@@ -33,7 +33,7 @@ from backend.models_catalog import MODELS, list_models, resolve_model  # noqa: E
 from backend.passkeys import validate_key, read_keys_from_file  # noqa: E402
 from backend.providers import (  # noqa: E402
     stream_with_fallback, provider_configured, merge_env_keys,
-    configured_provider_names, provider_availability, redact_secrets, ENV_KEY_MAP,
+    configured_provider_names, provider_availability, redact_secrets,
 )
 from backend.actions import parse_local_intent  # noqa: E402
 from gateway_server import db as gw_db, auth as gw_auth  # noqa: E402
@@ -245,7 +245,6 @@ def v1_health():
         "providers": {
             "configured": configured_provider_names(cfg),
             "availability": provider_availability(cfg),
-            "env_keys": list(ENV_KEY_MAP.values()),
         },
         "limits": limits,
         "download": "/download/windows",
