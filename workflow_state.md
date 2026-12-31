@@ -13,10 +13,10 @@ Completely remove the old "CONFIGURATION / Settings" API-key modal (AI Provider 
 - Local checks: `node --check frontend/app.js`, `python -m compileall`, ID consistency check (0 missing), `fusync_smoke.py` (`SMOKE_OK` incl. no key fields in HTML/API), `fusync_gw_smoke.py` (`GW_SMOKE_OK`), `fusync_provider_smoke.py` (`PROVIDER_SMOKE_OK`).
 
 ## Current step
-- Commit, push to `origin/main`, and deploy production on Vercel.
+- Completed: committed `708a2b7`, pushed to `origin/main`, deployed to Vercel production, verified live site.
 
 ## Exact next action
-- `git add . && git commit -m "Remove API key settings UI and replace with clean user settings menu"` (PowerShell: separate commands with `;`), `git push origin main`, then `vercel --prod --yes` and verify live HTML/API has no key fields.
+- If API keys / Google OAuth are to be activated later, set them via `vercel env add <NAME> production` on `md-tanvir-hassan1/fusync-ai` and redeploy; no frontend changes needed.
 
 ## Key file paths
 - frontend/index.html, frontend/app.js, frontend/styles.css
@@ -27,4 +27,7 @@ Completely remove the old "CONFIGURATION / Settings" API-key modal (AI Provider 
 - AI provider keys and Google OAuth vars are server-side env vars only (not set by this task).
 
 ## Last verified result
-- `SMOKE_OK`, `GW_SMOKE_OK`, `PROVIDER_SMOKE_OK`; guest limits `15 messages/24h`, `3 uploads/day`; Google start URL includes `prompt=select_account`; `/api/settings` returns only consumer keys and ignores POSTed API keys.
+- Commit `708a2b7` pushed (`d34e56c..708a2b7 main -> main`). Vercel production deployment `dpl_7ShrPsguQJ4xLYyouBr7ZR7H62HN` READY at `https://fusync-ai-seven.vercel.app`.
+- Live HTML: `Fusync Settings`, `Usage Limits`, `Manage Pro Pass`, `Launch on Windows Startup`, `Download Desktop` present; `settingsModal`, `AI Provider & Keys`, key placeholders, `Winter • Auto` absent.
+- Live `/api/settings`: only `{active_model, launch_on_startup, onboarding_done, season_override, theme_accent}`; live `/api/v1/health`: guest limits `15 messages/24h`, `3 uploads/day`, `season.active: winter`, no `env_keys`.
+- Local checks: `SMOKE_OK`, `GW_SMOKE_OK`, `PROVIDER_SMOKE_OK`, `node --check`, `compileall`, 0 missing DOM IDs; Google start URL includes `prompt=select_account`.
