@@ -80,46 +80,60 @@
     return !!(err && err.status === 401 && err.data && err.data.auth_required);
   }
 
-  // ---------- Seasonal Theme Engine ----------
+  // ---------- Seasonal Theme Engine (background ambience only) ----------
   function applySeason(season) {
     if (!season) return;
     state.season = season;
-    document.documentElement.setAttribute('data-season', season.active_season);
-    $("seasonPillIcon").textContent = season.icon || "✦";
-    $("seasonPillText").textContent = `${season.label} • ${season.mode}`;
-    $("seasonPill").title = `${season.name} — ${season.description} (${season.month} ${new Date().getFullYear()})`;
-    const menu = $("seasonMenu");
-    menu.innerHTML = "";
-    const autoOpt = document.createElement('button');
-    autoOpt.className = 'season-option' + (season.override === 'auto' ? ' selected' : '');
-    autoOpt.type = 'button';
-    autoOpt.innerHTML = `<span>✦ Auto-Season</span><span class="tiny">Detected: ${escapeHtml(season.label)}</span>`;
-    autoOpt.addEventListener('click', () => setSeason('auto'));
-    menu.appendChild(autoOpt);
-    for (const s of season.available || []) {
-      const btn = document.createElement('button');
-      btn.className = 'season-option' + (season.active_season === s.key ? ' selected' : '');
-      btn.type = 'button';
-      btn.innerHTML = `<span>${escapeHtml(s.icon)} ${escapeHtml(s.label)}</span><span class="tiny">${season.active_season === s.key ? 'Active' : 'Preview'}</span>`;
-      btn.addEventListener('click', () => setSeason(s.key));
-      menu.appendChild(btn);
-    }
+    // Season detection stays active in the background; no visible season pill in the header.
+    document.documentElement.setAttribute('data-season', season.active_season || 'winter');
   }
 
   async function loadSeason() {
     try {
       const data = await api('/api/season');
       applySeason(data.season);
-    } catch (e) { applySeason({ active_season: 'summer', label: 'Summer', icon: '☀', override: 'auto', mode: 'Auto', available: [] }); }
+    } catch (e) {
+      const month = new Date().getMonth() + 1;
+      const fallback = month <= 2 || month === 12 ? 'winter' : month === 3 ? 'spring' :
+        month <= 5 ? 'summer' : month <= 9 ? 'monsoon' : 'autumn';
+      applySeason({ active_season: fallback, label: fallback, override: 'auto', mode: 'Auto', available: [] });
+    }
   }
 
-  async function setSeason(override) {
-    $("seasonMenu").classList.add('hidden');
-    try {
-      const data = await api('/api/season', { method: 'POST', body: JSON.stringify({ override }) });
-      applySeason(data.season);
-      toast(`${data.season.label} theme applied (${data.season.mode})`, 'success');
-    } catch (e) { toast(e.message || 'Could not change theme', 'error'); }
+  // ---------- Light / Dark / System theme (persisted in localStorage) ----------
+  const THEME_KEY = 'fusync_theme';
+  const systemMedia = window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)') : null;
+
+  function resolvedTheme(pref) {
+    if (pref === 'system') return (systemMedia && !systemMedia.matches) ? 'light' : 'dark';
+    return pref === 'light' ? 'light' : 'dark';
+  }
+
+  function applyTheme(pref, persist = true) {
+    const mode = ['light', 'dark', 'system'].includes(pref) ? pref : 'dark';
+    if (persist) {
+      try { localStorage.setItem(THEME_KEY, mode); } catch (e) { /* storage blocked */ }
+    }
+    const resolved = resolvedTheme(mode);
+    document.documentElement.setAttribute('data-theme', mode);
+    document.documentElement.setAttribute('data-theme-resolved', resolved);
+    document.querySelectorAll('.theme-option').forEach(btn => {
+      btn.classList.toggle('active', btn.dataset.theme === mode);
+    });
+  }
+
+  function setupTheme() {
+    let stored = 'dark';
+    try { stored = localStorage.getItem(THEME_KEY) || 'dark'; } catch (e) { /* storage blocked */ }
+    applyTheme(stored, false);
+    if (systemMedia) {
+      const onChange = () => {
+        const current = document.documentElement.getAttribute('data-theme') || 'dark';
+        if (current === 'system') applyTheme('system', false);
+      };
+      if (systemMedia.addEventListener) systemMedia.addEventListener('change', onChange);
+      else if (systemMedia.addListener) systemMedia.addListener(onChange);
+    }
   }
 
   // ---------- Progressive Identity ----------
@@ -131,6 +145,13 @@
     badge.className = `profile-badge ${role === 'pro' ? 'pro' : role === 'user' ? 'verified' : 'guest'}`;
     $("profileBadgeText").textContent = identity.badge || 'Guest';
     $("profileAvatar").textContent = role === 'guest' ? 'G' : ((identity.user?.display_name || identity.user?.email || 'F')[0].toUpperCase());
+    $("sidebarAvatar").textContent = $("profileAvatar").textContent;
+    $("sidebarProfileName").textContent = isGuest ? 'Guest' : (identity.user?.display_name || identity.user?.email || 'Fusync User');
+    $("sidebarTierBadge").textContent = role === 'pro' ? 'Pro' : (isGuest ? 'Guest' : 'Free');
+    $("sidebarTierBadge").className = `tier-badge ${role === 'pro' ? 'pro' : 'free'}`;
+    $("settingsPopoverEmail").textContent = isGuest
+      ? 'Guest session on this PC'
+      : (identity.user?.email || 'Fusync Account');
     $("authMachineId").textContent = (identity.machine_guid || '').slice(0, 18) + '…';
 
     const isGuest = !identity.authenticated;
@@ -227,14 +248,57 @@
     }
   }
 
+  async function handleGoogleReturn() {
+    const params = new URLSearchParams(window.location.search);
+    const hash = new URLSearchParams(window.location.hash.replace(/^#/, ''));
+    const token = hash.get('access_token') || '';
+    const authStatus = params.get('google_auth');
+    if (!authStatus && !token) return;
+    // Clean sensitive token from the address bar immediately.
+    try { history.replaceState(null, '', window.location.pathname); } catch (e) { /* ignore */ }
+    if (authStatus === 'error') {
+      toast(params.get('reason') || 'Google sign-in was cancelled or failed.', 'error');
+      return;
+    }
+    if (!token) return;
+    const endpoints = ['/api/auth/google/complete', '/api/v1/auth/google/complete'];
+    for (const endpoint of endpoints) {
+      try {
+        const result = await api(endpoint, { method: 'POST', body: JSON.stringify({ token }) });
+        if (result.ok) {
+          if (result.identity) applyIdentity(result.identity);
+          await loadIdentity();
+          await refreshUsage();
+          await loadConversations($("chatSearch").value.trim());
+          toast('Signed in with Google. Welcome to Fusync AI.', 'success');
+          return;
+        }
+      } catch (e) { /* try next endpoint */ }
+    }
+    toast('Could not complete Google sign-in. Please try again.', 'error');
+  }
+
   async function signOut() {
     $("accountMenu").classList.add('hidden');
+    closeSettingsPopover();
     try {
       await api('/api/auth/logout', { method: 'POST', body: '{}' });
       await loadIdentity();
       await refreshUsage();
       toast('Signed out. Guest mode is active.', 'success');
     } catch (e) { toast(e.message || 'Sign out failed', 'error'); }
+  }
+
+  async function clearHistory() {
+    try {
+      await api('/api/v1/conversations', { method: 'DELETE' });
+      state.conversations = [];
+      state.activeConversationId = null;
+      state.messages = [];
+      renderChatList();
+      renderMessages();
+      toast('Chat history cleared.', 'success');
+    } catch (e) { toast(e.message || 'Could not clear history', 'error'); }
   }
 
   // ---------- Markdown rendering ----------
@@ -798,13 +862,16 @@
     const tierLabel = tier === 'pro' ? 'Pro Pass active' : (usage.authenticated ? 'Signed-in Free tier' : 'Guest tier');
     badge.textContent = tier === 'pro' ? 'Pro' : (usage.authenticated ? 'Free' : 'Guest');
     badge.className = `tier-badge ${isPro ? 'pro' : 'free'}`;
+    $("sidebarTierBadge").textContent = badge.textContent;
+    $("sidebarTierBadge").className = badge.className;
     $("usageLabel").textContent = tierLabel;
     const msgUsed = usage.used?.messages_24h || 0;
-    const msgLimit = usage.limits?.messages_24h || 15;
+    const msgLimit = usage.limits?.messages_24h || (usage.authenticated ? 25 : 15);
     const upUsed = usage.used?.uploads_today || 0;
-    const upLimit = usage.limits?.uploads_per_day || 0;
+    const upLimit = usage.limits?.uploads_per_day ?? 3;
     $("msgUsageText").textContent = `${msgUsed} / ${msgLimit}`;
     $("uploadUsageText").textContent = `${upUsed} / ${upLimit}`;
+    $("popoverUsage").textContent = `Messages ${msgUsed} / ${msgLimit} • Uploads ${upUsed} / ${upLimit}`;
     const msgPct = Math.min(100, (msgUsed / Math.max(1, msgLimit)) * 100);
     const upPct = Math.min(100, (upUsed / Math.max(1, upLimit)) * 100);
     const msgBar = $("msgBar");
@@ -829,10 +896,10 @@
       banner.classList.remove('hidden');
       if (msgOut) {
         $("limitBannerTitle").textContent = `${usage.authenticated ? 'Free' : 'Guest'} message limit reached`;
-        $("limitBannerMsg").textContent = `You have used all ${msgLimit} messages in your rolling 24-hour window. ${usage.authenticated ? 'Upgrade to Pro Pass for higher limits.' : 'Sign in to unlock 25 messages/day, image & file tools.'}`;
+        $("limitBannerMsg").textContent = `You have used all ${msgLimit} messages in your rolling 24-hour window. ${usage.authenticated ? 'Upgrade to Pro Pass for higher limits.' : 'Sign in to unlock 25 messages/day, 5 uploads/day, and image & file tools.'}`;
       } else {
         $("limitBannerTitle").textContent = 'Daily upload limit reached';
-        $("limitBannerMsg").textContent = `You have used all ${upLimit} file/image uploads today. Upgrade to Pro Pass for 50/day.`;
+        $("limitBannerMsg").textContent = `You have used all ${upLimit} file/image uploads today. ${usage.authenticated ? 'Upgrade to Pro Pass for 50/day.' : 'Sign in for 5/day, or upgrade to Pro Pass for 50/day.'}`;
       }
     } else {
       banner.classList.add('hidden');
@@ -892,11 +959,18 @@
     $("settingGroqModel").value = s.groq_model || 'llama-3.1-8b-instant';
     $("settingOpenrouterKey").value = s.openrouter_api_key || '';
     $("settingOpenrouterModel").value = s.openrouter_model || 'openai/gpt-4o-mini';
+    $("settingAnthropicKey").value = s.anthropic_api_key || '';
+    $("settingAnthropicModel").value = s.anthropic_model || 'claude-3-5-haiku-latest';
+    $("settingXaiKey").value = s.xai_api_key || '';
+    $("settingXaiModel").value = s.xai_model || 'grok-3-mini';
+    $("settingFreellmKey").value = s.freellmapi_key || '';
+    $("settingFreellmModel").value = s.freellm_model || 'auto';
     $("settingLaunchStartup").checked = String(s.launch_on_startup).toLowerCase() === 'true';
-    $("openaiKeyStatus").textContent = s.openai_api_key_set ? 'Key saved' : 'Not set';
-    $("geminiKeyStatus").textContent = s.gemini_api_key_set ? 'Key saved' : 'Not set';
-    $("groqKeyStatus").textContent = s.groq_api_key_set ? 'Key saved' : 'Not set';
-    $("openrouterKeyStatus").textContent = s.openrouter_api_key_set ? 'Key saved' : 'Not set';
+    const keyStatus = (field) => {
+      const el = $(field + 'KeyStatus');
+      if (el) el.textContent = s[field + '_set'] ? 'Key active' : 'Not set';
+    };
+    ['openai', 'gemini', 'groq', 'openrouter', 'anthropic', 'xai', 'freellm'].forEach(keyStatus);
   }
 
   async function saveSettings() {
@@ -910,6 +984,12 @@
       groq_model: $("settingGroqModel").value.trim() || 'llama-3.1-8b-instant',
       openrouter_api_key: $("settingOpenrouterKey").value.trim(),
       openrouter_model: $("settingOpenrouterModel").value.trim() || 'openai/gpt-4o-mini',
+      anthropic_api_key: $("settingAnthropicKey").value.trim(),
+      anthropic_model: $("settingAnthropicModel").value.trim() || 'claude-3-5-haiku-latest',
+      xai_api_key: $("settingXaiKey").value.trim(),
+      xai_model: $("settingXaiModel").value.trim() || 'grok-3-mini',
+      freellmapi_key: $("settingFreellmKey").value.trim(),
+      freellm_model: $("settingFreellmModel").value.trim() || 'auto',
       launch_on_startup: $("settingLaunchStartup").checked ? 'true' : 'false',
     };
     $("settingsSaveStatus").textContent = 'Saving...';
@@ -1018,17 +1098,31 @@
     });
   }
 
+  // ---------- Settings gear popover ----------
+  function closeSettingsPopover() {
+    $("sidebarSettingsMenu").classList.add('hidden');
+    $("settingsGearBtn").setAttribute('aria-expanded', 'false');
+  }
+
+  function toggleSettingsPopover(force) {
+    const menu = $("sidebarSettingsMenu");
+    const shouldOpen = typeof force === 'boolean' ? force : menu.classList.contains('hidden');
+    menu.classList.toggle('hidden', !shouldOpen);
+    $("settingsGearBtn").setAttribute('aria-expanded', String(shouldOpen));
+    if (shouldOpen) $("accountMenu").classList.add('hidden');
+  }
+
   // ---------- Events ----------
   function bindEvents() {
     // Progressive Auth Gate
     $("profileBadge").addEventListener('click', (e) => {
       e.stopPropagation();
       $("accountMenu").classList.toggle('hidden');
-      $("seasonMenu").classList.add('hidden');
+      closeSettingsPopover();
     });
     document.addEventListener('click', (e) => {
       if (!e.target.closest('.account-wrap')) $("accountMenu").classList.add('hidden');
-      if (!e.target.closest('.season-control')) $("seasonMenu").classList.add('hidden');
+      if (!e.target.closest('#sidebarProfile')) closeSettingsPopover();
     });
     $("accountSignInBtn").addEventListener('click', () => { $("accountMenu").classList.add('hidden'); openAuthModal(); });
     $("accountSyncBtn").addEventListener('click', syncChatHistory);
@@ -1038,12 +1132,21 @@
     $("authForm").addEventListener('submit', submitAuth);
     $("googleSignInBtn").addEventListener('click', googleSignIn);
 
-    // Seasonal Theme Engine
-    $("seasonPill").addEventListener('click', (e) => {
+    // Gear popover & theme switcher
+    $("settingsGearBtn").addEventListener('click', (e) => {
       e.stopPropagation();
-      $("seasonMenu").classList.toggle('hidden');
-      $("accountMenu").classList.add('hidden');
+      toggleSettingsPopover();
     });
+    $("profileSummaryBtn").addEventListener('click', () => {
+      if (!state.identity?.authenticated) openAuthModal();
+      else toggleSettingsPopover(true);
+    });
+    document.querySelectorAll('.theme-option').forEach(btn => {
+      btn.addEventListener('click', () => applyTheme(btn.dataset.theme || 'dark'));
+    });
+    $("menuManagePass").addEventListener('click', () => { closeSettingsPopover(); openPassModal(); });
+    $("menuClearHistory").addEventListener('click', () => { closeSettingsPopover(); clearHistory(); });
+    $("menuSignOut").addEventListener('click', () => { closeSettingsPopover(); signOut(); });
 
     // Model selector
     $("modelSelect").addEventListener('change', async (e) => {
@@ -1057,8 +1160,6 @@
     });
 
     $("newChatBtn").addEventListener('click', createNewChat);
-    $("settingsBtn").addEventListener('click', openSettingsModal);
-    $("passBtn").addEventListener('click', openPassModal);
     $("openPassFromUsage").addEventListener('click', openPassModal);
     $("limitUpgradeBtn").addEventListener('click', openPassModal);
     $("saveSettingsBtn").addEventListener('click', saveSettings);
@@ -1128,6 +1229,8 @@
           if (m.id === 'confirmModal') closeConfirm(false);
           else if (m.id !== 'onboardingModal') closeModal(m.id);
         });
+        closeSettingsPopover();
+        $("accountMenu").classList.add('hidden');
         closeMobileSidebar();
       }
     });
@@ -1135,11 +1238,13 @@
 
   // ---------- Init ----------
   async function init() {
+    setupTheme();
     setupModalClosers();
     bindEvents();
     setupDragDrop();
     renderMessages();
     try {
+      await handleGoogleReturn();
       await loadSeason();
       await loadIdentity();
       api('/api/auth/guest', { method: 'POST', body: '{}' }).catch(() => {});

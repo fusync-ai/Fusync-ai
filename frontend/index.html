@@ -53,14 +53,14 @@
         <div class="usage-card" id="usageCard">
           <div class="usage-card-top">
             <div class="usage-title">
-              <span class="tier-badge free" id="tierBadge">Free</span>
+              <span class="tier-badge free" id="tierBadge">Guest</span>
               <span class="tiny muted" id="usageLabel">Daily usage</span>
             </div>
             <button class="link-btn" id="openPassFromUsage">My Pass</button>
           </div>
           <div class="usage-bars">
             <div class="usage-row">
-              <div class="usage-row-label"><span>Messages (24h)</span><span id="msgUsageText" class="muted">0 / 20</span></div>
+              <div class="usage-row-label"><span>Messages (24h)</span><span id="msgUsageText" class="muted">0 / 15</span></div>
               <div class="bar"><div class="bar-fill" id="msgBar" style="width:0%"></div></div>
             </div>
             <div class="usage-row">
@@ -71,15 +71,61 @@
           <div class="usage-note" id="usageNote">Upgrade to Pro Pass for higher limits & Screen Vision.</div>
         </div>
 
-        <div class="sidebar-actions">
-          <button class="side-action" id="settingsBtn">
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M12 15.5a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7Z"/><path d="M19.4 15a1 1 0 0 0 .2 1.8l.1.1a2 2 0 0 1-2.8 2.8l-.1-.1a1 1 0 0 0-1.8.2 1 1 0 0 0-.2.6V21a2 2 0 0 1-4 0v-.1a1 1 0 0 0-1.8-.2 1 1 0 0 0-1.8-.2l-.1.1a2 2 0 0 1-2.8-2.8l.1-.1a1 1 0 0 0-.2-1.8 1 1 0 0 0-.6-.2H3a2 2 0 0 1 0-4h.1a1 1 0 0 0 .2-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1 1 0 0 0 1.8-.2 1 1 0 0 0 .2-.6V3a2 2 0 0 1 4 0v.1a1 1 0 0 0 1.8.2 1 1 0 0 0 1.8.2l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1 1 0 0 0 .2 1.8 1 1 0 0 0 .6.2H21a2 2 0 0 1 0 4h-.1a1 1 0 0 0-.2.2Z"/></svg>
-            <span>Settings</span>
+        <div class="sidebar-profile" id="sidebarProfile">
+          <button class="profile-summary" id="profileSummaryBtn" type="button" title="Fusync ID & settings">
+            <span class="profile-avatar profile-avatar-lg" id="sidebarAvatar">G</span>
+            <span class="profile-summary-text">
+              <span class="profile-name" id="sidebarProfileName">Guest</span>
+              <span class="tier-badge free" id="sidebarTierBadge">Guest</span>
+            </span>
           </button>
-          <button class="side-action" id="passBtn">
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M3 7l4.5 4L12 4l4.5 7L21 7l-2 13H5L3 7Z"/><path d="M5 20h14"/></svg>
-            <span>My Pass</span>
-          </button>
+          <button class="icon-btn gear-btn" id="settingsGearBtn" type="button" title="Settings" aria-label="Settings" aria-expanded="false" aria-controls="sidebarSettingsMenu">⚙</button>
+
+          <div class="settings-popover hidden" id="sidebarSettingsMenu" role="menu" aria-label="Fusync settings">
+            <div class="settings-popover-head">
+              <div class="eyebrow">Fusync Settings</div>
+              <div class="tiny muted" id="settingsPopoverEmail">Guest session on this PC</div>
+            </div>
+
+            <div class="settings-popover-section">
+              <div class="popover-section-label">Usage limits</div>
+              <div class="popover-usage" id="popoverUsage">Messages 0 / 15 • Uploads 0 / 3</div>
+            </div>
+
+            <button class="popover-item" id="menuManagePass" type="button" role="menuitem">
+              <span class="popover-icon">✦</span><span>Manage Pro Pass</span><span class="popover-chevron">›</span>
+            </button>
+
+            <div class="settings-popover-section">
+              <div class="popover-section-label">Theme</div>
+              <div class="theme-switcher" id="themeSwitcher" role="group" aria-label="Color theme">
+                <button type="button" class="theme-option" data-theme="light">☀ Light</button>
+                <button type="button" class="theme-option" data-theme="dark">☾ Dark</button>
+                <button type="button" class="theme-option" data-theme="system">◐ System</button>
+              </div>
+            </div>
+
+            <div class="settings-popover-section">
+              <div class="popover-section-label">Keyboard shortcuts</div>
+              <ul class="shortcut-list">
+                <li><span>New chat</span><span><kbd>Ctrl</kbd> + <kbd>N</kbd></span></li>
+                <li><span>Search chats</span><span><kbd>Ctrl</kbd> + <kbd>K</kbd></span></li>
+                <li><span>Send message</span><span><kbd>Enter</kbd></span></li>
+                <li><span>New line</span><span><kbd>Shift</kbd> + <kbd>Enter</kbd></span></li>
+                <li><span>Toggle dock (PC)</span><span><kbd>Alt</kbd> + <kbd>Space</kbd></span></li>
+                <li><span>Close menu</span><span><kbd>Esc</kbd></span></li>
+              </ul>
+            </div>
+
+            <div class="popover-footer">
+              <button class="popover-item danger" id="menuClearHistory" type="button" role="menuitem">
+                <span class="popover-icon">⌫</span><span>Clear history</span>
+              </button>
+              <button class="popover-item danger" id="menuSignOut" type="button" role="menuitem">
+                <span class="popover-icon">⏻</span><span>Sign out</span>
+              </button>
+            </div>
+          </div>
         </div>
         <div class="sidebar-footnote">Pre-installed on Fusync All-in-One PCs</div>
       </div>
@@ -142,14 +188,6 @@
             <option value="grok">Grok</option>
             <option value="nova">Nova</option>
           </select>
-        </div>
-        <div class="season-control">
-          <button class="season-pill" id="seasonPill" title="Seasonal theme">
-            <span id="seasonPillIcon">❄</span>
-            <span id="seasonPillText">Winter • Auto</span>
-            <span class="season-caret">▾</span>
-          </button>
-          <div class="season-menu hidden" id="seasonMenu"></div>
         </div>
         <div class="status-pill" id="providerPill" title="Provider status">
           <span class="status-dot"></span>
@@ -254,8 +292,11 @@
             <select id="settingPrimaryProvider">
               <option value="openai">OpenAI</option>
               <option value="gemini">Google Gemini</option>
+              <option value="anthropic">Anthropic</option>
+              <option value="xai">xAI</option>
               <option value="groq">Groq</option>
               <option value="openrouter">OpenRouter</option>
+              <option value="freellm">FreeLLMAPI</option>
             </select>
           </label>
           <div class="provider-block">
@@ -278,6 +319,22 @@
             <label class="field"><span>API key</span><input id="settingOpenrouterKey" type="password" placeholder="sk-or-..." autocomplete="off" /></label>
             <label class="field"><span>Model</span><input id="settingOpenrouterModel" type="text" placeholder="openai/gpt-4o-mini" /></label>
           </div>
+          <div class="provider-block">
+            <div class="provider-block-head"><span class="provider-name">Anthropic</span><span class="tiny muted" id="anthropicKeyStatus"></span></div>
+            <label class="field"><span>API key</span><input id="settingAnthropicKey" type="password" placeholder="sk-ant-..." autocomplete="off" /></label>
+            <label class="field"><span>Model</span><input id="settingAnthropicModel" type="text" placeholder="claude-3-5-haiku-latest" /></label>
+          </div>
+          <div class="provider-block">
+            <div class="provider-block-head"><span class="provider-name">xAI</span><span class="tiny muted" id="xaiKeyStatus"></span></div>
+            <label class="field"><span>API key</span><input id="settingXaiKey" type="password" placeholder="xai-..." autocomplete="off" /></label>
+            <label class="field"><span>Model</span><input id="settingXaiModel" type="text" placeholder="grok-3-mini" /></label>
+          </div>
+          <div class="provider-block">
+            <div class="provider-block-head"><span class="provider-name">FreeLLMAPI</span><span class="tiny muted" id="freellmKeyStatus"></span></div>
+            <label class="field"><span>Unified key</span><input id="settingFreellmKey" type="password" placeholder="freellmapi-..." autocomplete="off" /></label>
+            <label class="field"><span>Model</span><input id="settingFreellmModel" type="text" placeholder="auto" /></label>
+          </div>
+          <p class="muted tiny">Keys can also come from environment variables (OPENROUTER_API_KEY, GEMINI_API_KEY, OPENAI_API_KEY, ANTHROPIC_API_KEY, XAI_API_KEY, GROQ_API_KEY, FREELLMAPI_KEY) with automatic fallback. Keys never leave the server.</p>
         </div>
         <div class="settings-section">
           <h3>App</h3>
@@ -418,7 +475,7 @@
           </label>
           <label class="field">
             <span>Email address</span>
-            <input id="authEmail" type="email" placeholder="you@fusync.com" required autocomplete="email" />
+            <input id="authEmail" name="email" type="email" placeholder="you@fusync.com" required autocomplete="email" />
           </label>
           <label class="field">
             <span>Password</span>

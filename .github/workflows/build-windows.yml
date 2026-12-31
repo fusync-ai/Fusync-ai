@@ -1,9 +1,12 @@
-name: Fusync AI Windows 11 Release
+name: Build Windows Installer
 
 on:
   push:
     tags: ['v*']
   workflow_dispatch:
+
+permissions:
+  contents: write
 
 jobs:
   build-installer:
@@ -24,10 +27,12 @@ jobs:
         with:
           name: Fusync-AI-Setup
           path: dist/Fusync-AI-Setup/Fusync-AI-Setup.exe
-      - name: Attach to GitHub Release
-        if: startsWith(github.ref, 'refs/tags/')
+      - name: Publish Fusync-AI-Setup.exe to GitHub Releases
         uses: softprops/action-gh-release@v2
         with:
           files: dist/Fusync-AI-Setup/Fusync-AI-Setup.exe
+          make_latest: true
+          tag_name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || format('desktop-{0}', github.run_number) }}
+          name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || format('Fusync AI Desktop Build {0}', github.run_number) }}
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

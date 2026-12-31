@@ -31,7 +31,10 @@ from flask import Flask, Response, jsonify, redirect, request, send_from_directo
 from backend import db as local_db  # noqa: E402
 from backend.models_catalog import MODELS, list_models, resolve_model  # noqa: E402
 from backend.passkeys import validate_key, read_keys_from_file  # noqa: E402
-from backend.providers import stream_with_fallback, provider_configured  # noqa: E402
+from backend.providers import (  # noqa: E402
+    stream_with_fallback, provider_configured, merge_env_keys,
+    configured_provider_names, redact_secrets, ENV_KEY_MAP,
+)
 from backend.actions import parse_local_intent  # noqa: E402
 from gateway_server import db as gw_db, auth as gw_auth  # noqa: E402
 from desktop_app.seasonal import resolve_season  # noqa: E402
@@ -53,7 +56,7 @@ def _body():
 
 
 def _config():
-    return local_db.get_all_settings()
+    return merge_env_keys(local_db.get_all_settings())
 
 
 def _guest_token(guid: str):
@@ -127,7 +130,7 @@ def _tier_info(user=None, guid=""):
     else:
         tier, limits = "guest", {
             "messages_24h": GUEST_MESSAGE_LIMIT,
-            "uploads_per_day": 0,
+            "uploads_per_day": 3,
             "screen_per_day": 0,
             "vision": False,
             "files": False,
@@ -237,10 +240,14 @@ def v1_health():
         "auth": {
             "tier": tier,
             "authenticated": bool(user),
-            "google_oauth_ready": bool(os.getenv("GOOGLE_CLIENT_ID") and os.getenv("GOOGLE_CLIENT_SECRET")),
+            "google_oauth_ready": bool(os.getenv("GOOGLE_CLIENT_ID", "").strip()),
+        },
+        "providers": {
+            "configured": configured_provider_names(cfg),
+            "env_keys": list(ENV_KEY_MAP.values()),
         },
         "limits": limits,
-        "download": f"/download/windows",
+        "download": "/download/windows",
     })
 
 
@@ -325,27 +332,108 @@ def v1_logout():
 
 
 @v1.get("/api/v1/auth/google/start")
+@v1.get("/api/auth/google/start")
 def v1_google_start():
+    """Start real Google OAuth2 with prompt=select_account so Gmail accounts appear."""
     cid = os.getenv("GOOGLE_CLIENT_ID", "").strip()
-    secret = os.getenv("GOOGLE_CLIENT_SECRET", "").strip()
-    if not (cid and secret):
+    if not cid:
         return jsonify({
             "ok": False,
             "oauth_ready": False,
             "code": "oauth_not_configured",
-            "error": "Continue with Google is OAuth-ready. Add GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET to Vercel environment variables to enable it.",
+            "error": "Continue with Google needs GOOGLE_CLIENT_ID in Vercel environment variables (or .env).",
         }), 501
     import secrets
+    from urllib.parse import urlencode
     state = secrets.token_urlsafe(24)
     gw_db.save_oauth_state(state, local_db.get_machine_guid())
     redirect_uri = os.getenv("GOOGLE_REDIRECT_URI", f"{request.host_url.rstrip('/')}/api/v1/auth/google/callback")
-    url = (
-        "https://accounts.google.com/o/oauth2/v2/auth"
-        f"?client_id={cid}&redirect_uri={redirect_uri}"
-        "&response_type=code&scope=openid%20email%20profile"
-        f"&state={state}&prompt=select_account"
-    )
+    params = {
+        "client_id": cid,
+        "redirect_uri": redirect_uri,
+        "response_type": "code",
+        "scope": "openid email profile",
+        "state": state,
+        "prompt": "select_account",
+    }
+    url = "https://accounts.google.com/o/oauth2/v2/auth?" + urlencode(params)
     return jsonify({"ok": True, "oauth_ready": True, "authorization_url": url, "state": state})
+
+
+def _google_redirect(token=None, error=None):
+    from urllib.parse import quote
+    if error:
+        return redirect(f"/?google_auth=error&reason={quote(error)}", code=302)
+    return redirect(f"/?google_auth=success#access_token={quote(token or '')}", code=302)
+
+
+@v1.get("/api/v1/auth/google/callback")
+@v1.get("/api/auth/google/callback")
+def v1_google_callback():
+    """Exchange the Google authorization code, create/link the Fusync Account, return to UI."""
+    code = request.args.get("code", "")
+    state = request.args.get("state", "")
+    saved = gw_db.pop_oauth_state(state) if state else None
+    if not saved:
+        return _google_redirect(error="Invalid or expired Google OAuth state.")
+    cid = os.getenv("GOOGLE_CLIENT_ID", "").strip()
+    secret = os.getenv("GOOGLE_CLIENT_SECRET", "").strip()
+    redirect_uri = os.getenv("GOOGLE_REDIRECT_URI", f"{request.host_url.rstrip('/')}/api/v1/auth/google/callback")
+    if not (cid and secret and code):
+        return _google_redirect(error="Google OAuth credentials are not fully configured.")
+    import requests as _req
+    try:
+        tok = _req.post(
+            "https://oauth2.googleapis.com/token",
+            data={"code": code, "client_id": cid, "client_secret": secret,
+                  "redirect_uri": redirect_uri, "grant_type": "authorization_code"},
+            timeout=15,
+        ).json()
+        access = tok.get("access_token")
+        if not access:
+            return _google_redirect(error=tok.get("error_description", "Google token exchange failed."))
+        info = _req.get("https://www.googleapis.com/oauth2/v3/userinfo",
+                        headers={"Authorization": f"Bearer {access}"}, timeout=15).json()
+    except Exception as e:
+        return _google_redirect(error=f"Google OAuth error: {e}")
+    email = str(info.get("email") or "").strip().lower()
+    if not email:
+        return _google_redirect(error="Google account did not return an email.")
+    sub = str(info.get("sub") or "")
+    user = gw_db.get_user_by_email(email)
+    if not user:
+        user = gw_db.create_user(email, info.get("name") or email.split("@")[0], None,
+                                 auth_provider="google", provider_sub=sub,
+                                 machine_guid=saved.get("machine_guid"))
+    else:
+        gw_db.update_last_login(user["id"], saved.get("machine_guid"))
+        user = gw_db.get_user_by_id(user["id"])
+    token = gw_auth.create_token(user)
+    _apply_login({"token": token, "user": gw_auth.user_public(user)})
+    return _google_redirect(token=token)
+
+
+@v1.post("/api/v1/auth/google/complete")
+def v1_google_complete():
+    """Verify the JWT returned in the OAuth fragment and persist the session."""
+    token = str(_body().get("token") or "").strip()
+    payload = gw_auth.decode_token(token)
+    if not payload:
+        return jsonify({"ok": False, "error": "Invalid Google sign-in session."}), 401
+    try:
+        user = gw_db.get_user_by_id(int(payload.get("sub")))
+    except Exception:
+        user = None
+    if not user:
+        return jsonify({"ok": False, "error": "Google account not found."}), 401
+    _apply_login({"token": token, "user": gw_auth.user_public(user)})
+    return jsonify({
+        "ok": True,
+        "token": token,
+        "user": gw_auth.user_public(user),
+        "identity": _identity_payload(),
+        "message": "Signed in with Google.",
+    })
 
 
 @v1.get("/api/v1/season")
@@ -417,17 +505,18 @@ def v1_chat():
     attachments = data.get("attachments") or []
     tier, limits, user, _ = _tier_info()
 
-    # Progressive Auth Gate: media/documents require a Fusync Account
-    if attachments and not user:
-        feature = "vision" if any(a.get("kind") == "image" for a in attachments) else "files"
-        return _auth_wall(feature)
+    # Guests get 3 uploads/day; signed-in Free 5/day; Pro 50/day.
+    usage = _usage(tier, limits, user)
+    if attachments and usage["remaining"]["uploads_today"] <= 0:
+        if not user:
+            return _auth_wall("vision")
+        return jsonify({"ok": False, "error": "Upload limit reached for your current tier.", "usage": usage}), 429
     intent = parse_local_intent(text) if text else None
     if intent and not user and intent.get("action") in {"open_app", "open_setting", "search_files", "open_path"}:
         return _auth_wall("advanced_tools")
     if not text and not attachments:
         return jsonify({"ok": False, "error": "Message is empty."}), 400
 
-    usage = _usage(tier, limits, user)
     if usage["remaining"]["messages_24h"] <= 0:
         return jsonify({"ok": False, "error": "Message limit reached for your current tier.", "usage": usage}), 429
 
@@ -453,7 +542,7 @@ def v1_chat():
         if provider_configured(cat_provider, cfg):
             cfg["primary_provider"] = cat_provider
         else:
-            configured = [p for p in ("openai", "gemini", "groq", "openrouter") if provider_configured(p, cfg)]
+            configured = configured_provider_names(cfg)
             if configured:
                 provider = configured[0]
                 cfg["primary_provider"] = provider
@@ -478,17 +567,18 @@ def v1_chat():
                     errored = event.get("error")
                 yield sse(event)
         except Exception as e:
-            errored = str(e)
+            errored = redact_secrets(str(e), cfg)
             yield sse({"type": "error", "error": errored})
 
         final_text = "".join(full).strip()
         if not final_text and errored and "No AI provider API key" in errored:
+            env_list = ", ".join(f"`{k}`" for k in ENV_KEY_MAP.values())
             final_text = (
-                "**Fusync AI is live.** Your guest session is active (15 messages/day) "
+                "**Fusync AI is live.** Your guest session is active (15 messages/day, 3 uploads/day) "
                 f"with the **{resolve_season(local_db.get_setting('season_override', 'auto'))['label']}** theme applied. "
-                "To enable live model answers, add `OPENAI_API_KEY`, `GEMINI_API_KEY`, `OPENROUTER_API_KEY`, or `GROQ_API_KEY` "
+                f"To enable live model answers, add one of {env_list} "
                 "to the Vercel project environment variables and redeploy. "
-                "Sign in with Fusync ID to unlock images, files, and higher limits."
+                "Sign in with Fusync ID for 5 uploads/day and higher limits."
             )
             yield sse({"type": "delta", "content": final_text})
         if final_text:
@@ -513,10 +603,31 @@ def v1_conversations():
     return jsonify({"ok": True, "conversations": local_db.list_conversations(request.args.get("q"))})
 
 
+@v1.delete("/api/v1/conversations")
+@v1.post("/api/v1/conversations/clear")
+def v1_clear_conversations():
+    local_db.clear_all_conversations()
+    return jsonify({"ok": True, "message": "Chat history cleared."})
+
+
 @v1.get("/api/v1/usage")
 def v1_usage():
     tier, limits, user, _ = _tier_info()
     return jsonify({"ok": True, "usage": _usage(tier, limits, user)})
+
+
+FALLBACK_DOWNLOAD_HTML = """<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Download Desktop | Fusync AI</title>
+<style>body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;font-family:'Segoe UI',system-ui,sans-serif;background:#f6f7fb;color:#151923}
+.card{max-width:460px;background:#fff;border:1px solid #e2e6f0;border-radius:20px;padding:36px;box-shadow:0 18px 50px rgba(15,23,42,.08);text-align:center}
+h1{margin:0 0 10px;font-size:24px}p{color:#5b6478;line-height:1.6;margin:0 0 20px}
+a{display:inline-block;padding:11px 20px;border-radius:11px;background:#1d4ed8;color:#fff;text-decoration:none;font-weight:600}
+small{display:block;margin-top:16px;color:#7b8496}</style></head>
+<body><div class="card"><h1>Fusync AI Desktop</h1>
+<p>The Windows 11 installer is being prepared for release. Check the GitHub Releases page for the latest <strong>Fusync-AI-Setup.exe</strong> build.</p>
+<a href="https://github.com/fusync-ai/Fusync-ai/releases" rel="noopener">View GitHub Releases</a>
+<small>Pre-installed on Fusync All-in-One PCs • fusync-ai/Fusync-ai</small></div></body></html>"""
 
 
 @v1.get("/api/v1/download/windows")
@@ -532,7 +643,7 @@ def v1_download_windows():
                     return redirect(a["browser_download_url"], code=302)
     except Exception:
         pass
-    return redirect(f"https://github.com/{REPO}/releases/latest", code=302)
+    return Response(FALLBACK_DOWNLOAD_HTML, mimetype="text/html", status=200)
 
 
 # ---- Flask app composition ----
@@ -540,9 +651,12 @@ web = Flask("fusync_web", static_folder=None)
 _original_wsgi = web.wsgi_app
 
 
+GOOGLE_CLOUD_ROUTES = {"/api/auth/google/start", "/api/auth/google/callback"}
+
+
 def _router(environ, start_response):
     path = environ.get("PATH_INFO", "")
-    if path.startswith("/api/v1/"):
+    if path.startswith("/api/v1/") or path in GOOGLE_CLOUD_ROUTES:
         return v1.wsgi_app(environ, start_response)
     if path.startswith("/api/"):
         from backend.app import app as desktop_api

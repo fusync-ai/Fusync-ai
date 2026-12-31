@@ -277,7 +277,7 @@ def get_usage_summary():
 
 GUEST_LIMITS = {
     "messages_24h": 15,
-    "uploads_per_day": 0,
+    "uploads_per_day": 3,
     "screen_per_day": 0,
     "advanced_models": False,
     "vision": False,
@@ -473,5 +473,14 @@ def delete_conversation(conversation_id):
     conn = get_conn()
     conn.execute("DELETE FROM messages WHERE conversation_id=?", (conversation_id,))
     conn.execute("DELETE FROM conversations WHERE id=?", (conversation_id,))
+    conn.commit()
+    conn.close()
+
+
+def clear_all_conversations():
+    """Delete every conversation and message on this device (Clear history)."""
+    conn = get_conn()
+    conn.execute("DELETE FROM messages")
+    conn.execute("DELETE FROM conversations")
     conn.commit()
     conn.close()

@@ -1,16 +1,76 @@
-﻿import json
-import os
-import time
-import requests
+﻿"""Provider adapters with streaming support and automatic env-based fallback.
 
-# Provider adapters with streaming support.
-# Each stream_* yields text chunks (str). On fatal errors it raises.
+Each stream_* yields text chunks (str). On fatal errors it raises ProviderError.
+API keys are never logged or returned to the browser; only provider names and
+redacted error messages leave the server.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+
+import requests
 
 DEFAULT_TIMEOUT = 60
 
+# Every server-side key read from environment variables. Never expose values.
+ENV_KEY_MAP = {
+    "openai_api_key": "OPENAI_API_KEY",
+    "gemini_api_key": "GEMINI_API_KEY",
+    "openrouter_api_key": "OPENROUTER_API_KEY",
+    "anthropic_api_key": "ANTHROPIC_API_KEY",
+    "xai_api_key": "XAI_API_KEY",
+    "groq_api_key": "GROQ_API_KEY",
+    "freellmapi_key": "FREELLMAPI_KEY",
+}
 
-def _env(key, default=""):
-    return os.getenv(key, default)
+ENV_MODEL_DEFAULTS = {
+    "openai_model": ("OPENAI_MODEL", "gpt-4o-mini"),
+    "gemini_model": ("GEMINI_MODEL", "gemini-1.5-flash"),
+    "openrouter_model": ("OPENROUTER_MODEL", "openai/gpt-4o-mini"),
+    "anthropic_model": ("ANTHROPIC_MODEL", "claude-3-5-haiku-latest"),
+    "xai_model": ("XAI_MODEL", "grok-3-mini"),
+    "groq_model": ("GROQ_MODEL", "llama-3.1-8b-instant"),
+    "freellm_model": ("FREELLMAPI_MODEL", "auto"),
+}
+
+PROVIDER_ORDER_DEFAULT = [
+    "openai", "gemini", "anthropic", "xai", "groq", "openrouter", "freellm",
+]
+
+
+def merge_env_keys(cfg: dict | None) -> dict:
+    """Return a config copy filled from environment variables (env only fills blanks)."""
+    out = dict(cfg or {})
+    for cfg_key, env_key in ENV_KEY_MAP.items():
+        if not str(out.get(cfg_key) or "").strip():
+            env_val = os.getenv(env_key, "").strip()
+            if env_val:
+                out[cfg_key] = env_val
+    for cfg_key, (env_key, default) in ENV_MODEL_DEFAULTS.items():
+        if not str(out.get(cfg_key) or "").strip():
+            out[cfg_key] = os.getenv(env_key, "").strip() or default
+    return out
+
+
+def redact_secrets(text: str, cfg: dict | None = None) -> str:
+    """Strip any API key material before surfacing an error to the client."""
+    out = str(text or "")
+    values = [str((cfg or {}).get(k) or "") for k in ENV_KEY_MAP]
+    values += [os.getenv(env_key, "") for env_key in ENV_KEY_MAP.values()]
+    for val in values:
+        if val and len(val) >= 6:
+            out = out.replace(val, "[redacted]")
+    out = re.sub(r"Bearer\s+[A-Za-z0-9._\-]+", "Bearer [redacted]", out, flags=re.I)
+    out = re.sub(r"\b(sk-[A-Za-z0-9._\-]{8,}|AIza[A-Za-z0-9._\-]{8,}|gsk_[A-Za-z0-9]{8,}|freellmapi-[A-Za-z0-9._\-]{8,})\b", "[redacted]", out)
+    return out
+
+
+def configured_provider_names(cfg: dict | None) -> list[str]:
+    merged = merge_env_keys(cfg)
+    return [p for p in PROVIDER_ORDER_DEFAULT if provider_configured(p, merged)]
 
 
 class ProviderError(Exception):
@@ -22,19 +82,29 @@ class ProviderError(Exception):
 
 def _raise_for_status(resp, provider):
     if resp.status_code >= 400:
-        msg = resp.text[:500]
+        msg = redact_secrets(resp.text[:500])
         raise ProviderError(f"{provider} error {resp.status_code}: {msg}", resp.status_code, provider)
 
 
-def stream_openai(messages, model, api_key, base_url="https://api.openai.com/v1/chat/completions", extra_headers=None):
+def stream_openai(messages, model, api_key, base_url="https://api.openai.com/v1/chat/completions", extra_headers=None, provider="openai"):
     if not api_key:
-        raise ProviderError("OpenAI API key is missing.", provider="openai")
+        raise ProviderError(f"{provider} API key is missing.", provider=provider)
     headers = {"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"}
     if extra_headers:
         headers.update(extra_headers)
     payload = {"model": model, "messages": messages, "stream": True, "temperature": 0.6}
     with requests.post(base_url, headers=headers, json=payload, stream=True, timeout=DEFAULT_TIMEOUT) as r:
-        _raise_for_status(r, "openai")
+        _raise_for_status(r, provider)
+        # Some OpenAI-compatible gateways reply with plain JSON instead of SSE.
+        if "application/json" in (r.headers.get("Content-Type") or "").lower():
+            try:
+                obj = r.json()
+                chunk = obj.get("choices", [{}])[0].get("message", {}).get("content")
+                if chunk:
+                    yield chunk
+            except Exception as e:
+                raise ProviderError(f"{provider} returned invalid JSON: {redact_secrets(e)}", provider=provider)
+            return
         for line in r.iter_lines(decode_unicode=True):
             if not line or not line.startswith("data:"):
                 continue
@@ -62,6 +132,7 @@ def stream_openrouter(messages, model, api_key):
         messages, model, api_key,
         base_url="https://openrouter.ai/api/v1/chat/completions",
         extra_headers=headers,
+        provider="openrouter",
     )
 
 
@@ -71,7 +142,79 @@ def stream_groq(messages, model, api_key):
     yield from stream_openai(
         messages, model, api_key,
         base_url="https://api.groq.com/openai/v1/chat/completions",
+        provider="groq",
     )
+
+
+def stream_xai(messages, model, api_key):
+    if not api_key:
+        raise ProviderError("xAI API key is missing.", provider="xai")
+    yield from stream_openai(
+        messages, model, api_key,
+        base_url="https://api.x.ai/v1/chat/completions",
+        provider="xai",
+    )
+
+
+def stream_freellm(messages, model, api_key):
+    """FreeLLMAPI unified OpenAI-compatible router (URL configurable via FREELLMAPI_URL)."""
+    if not api_key:
+        raise ProviderError("FreeLLMAPI key is missing.", provider="freellm")
+    base = os.getenv("FREELLMAPI_URL", os.getenv("FREELLMAPI_BASE_URL", "http://localhost:3001/v1")).rstrip("/")
+    yield from stream_openai(
+        messages, model or "auto", api_key,
+        base_url=f"{base}/chat/completions",
+        provider="freellm",
+    )
+
+
+def stream_anthropic(messages, model, api_key):
+    """Anthropic Messages API with SSE streaming."""
+    if not api_key:
+        raise ProviderError("Anthropic API key is missing.", provider="anthropic")
+    system_text = ""
+    chat = []
+    for m in messages:
+        role = m.get("role")
+        content = m.get("content", "")
+        if isinstance(content, list):
+            content = "\n".join(
+                p.get("text", "") if isinstance(p, dict) else str(p) for p in content
+            )
+        if role == "system":
+            system_text += str(content) + "\n"
+        elif role in ("user", "assistant"):
+            chat.append({"role": role, "content": str(content)})
+    payload = {
+        "model": model or "claude-3-5-haiku-latest",
+        "max_tokens": 2048,
+        "stream": True,
+        "messages": chat or [{"role": "user", "content": "Hello"}],
+    }
+    if system_text.strip():
+        payload["system"] = system_text.strip()
+    headers = {
+        "x-api-key": api_key,
+        "anthropic-version": "2023-06-01",
+        "Content-Type": "application/json",
+    }
+    with requests.post("https://api.anthropic.com/v1/messages", headers=headers, json=payload,
+                       stream=True, timeout=DEFAULT_TIMEOUT) as r:
+        _raise_for_status(r, "anthropic")
+        for line in r.iter_lines(decode_unicode=True):
+            if not line or not line.startswith("data:"):
+                continue
+            data = line[5:].strip()
+            if not data or data == "[DONE]":
+                continue
+            try:
+                obj = json.loads(data)
+                if obj.get("type") == "content_block_delta":
+                    chunk = obj.get("delta", {}).get("text")
+                    if chunk:
+                        yield chunk
+            except Exception:
+                continue
 
 
 def _gemini_parts_from_content(content):
@@ -138,9 +281,10 @@ PROVIDER_STREAMERS = {
     "openrouter": lambda messages, cfg: stream_openrouter(messages, cfg.get("openrouter_model") or "openai/gpt-4o-mini", cfg.get("openrouter_api_key")),
     "groq": lambda messages, cfg: stream_groq(messages, cfg.get("groq_model") or "llama-3.1-8b-instant", cfg.get("groq_api_key")),
     "gemini": lambda messages, cfg: stream_gemini(messages, cfg.get("gemini_model") or "gemini-1.5-flash", cfg.get("gemini_api_key")),
+    "anthropic": lambda messages, cfg: stream_anthropic(messages, cfg.get("anthropic_model") or "claude-3-5-haiku-latest", cfg.get("anthropic_api_key")),
+    "xai": lambda messages, cfg: stream_xai(messages, cfg.get("xai_model") or "grok-3-mini", cfg.get("xai_api_key")),
+    "freellm": lambda messages, cfg: stream_freellm(messages, cfg.get("freellm_model") or "auto", cfg.get("freellmapi_key")),
 }
-
-PROVIDER_ORDER_DEFAULT = ["openai", "gemini", "groq", "openrouter"]
 
 
 def provider_configured(name, cfg):
@@ -149,30 +293,35 @@ def provider_configured(name, cfg):
         "gemini": "gemini_api_key",
         "openrouter": "openrouter_api_key",
         "groq": "groq_api_key",
+        "anthropic": "anthropic_api_key",
+        "xai": "xai_api_key",
+        "freellm": "freellmapi_key",
     }
     return bool((cfg.get(key_map.get(name, "")) or "").strip())
 
 
 def stream_with_fallback(messages, cfg, preferred=None):
-    """Yield dict events: {type:'meta'|'delta'|'error'|'done', ...}
-    Tries preferred provider first, then others that are configured.
+    """Yield dict events: {type:'meta'|'delta'|'notice'|'error'|'done', ...}.
+
+    Reads all provider keys from cfg and environment variables, tries the
+    preferred provider first, then falls back automatically to any configured
+    provider. Errors are redacted and clearly describe what is missing.
     """
+    cfg = merge_env_keys(cfg)
     preferred = preferred or cfg.get("primary_provider") or "openai"
     order = [preferred] + [p for p in PROVIDER_ORDER_DEFAULT if p != preferred]
-    # keep only configured providers, but still try preferred to surface a clear error if none configured
     configured = [p for p in order if provider_configured(p, cfg)]
-    if preferred not in configured:
-        # include preferred at front so user sees the real configuration error
-        configured = [preferred] + configured
-    # if nothing configured at all, error clearly
-    if not any(provider_configured(p, cfg) for p in configured):
-        yield {"type": "error", "error": "No AI provider API key is configured. Open Settings and add an API key (OpenAI, Gemini, Groq, or OpenRouter)."}
+    if not configured:
+        missing = ", ".join(ENV_KEY_MAP.values())
+        yield {
+            "type": "error",
+            "error": "No AI provider API key is configured. Add one of these environment variables "
+                     f"({missing}) in Settings or Vercel Environment Variables and redeploy.",
+        }
         return
 
     last_err = None
     for name in configured:
-        if not provider_configured(name, cfg):
-            continue
         try:
             yield {"type": "meta", "provider": name, "model": cfg.get(f"{name}_model", "")}
             any_chunk = False
@@ -182,24 +331,22 @@ def stream_with_fallback(messages, cfg, preferred=None):
             if any_chunk:
                 yield {"type": "done", "provider": name}
                 return
-            # empty response, try next
             last_err = ProviderError(f"{name} returned an empty response.", provider=name)
         except ProviderError as e:
-            last_err = e
-            # On rate limit/auth/transient errors, fall back to next provider
+            last_err = ProviderError(redact_secrets(str(e), cfg), e.status_code, name)
+            # On rate limit/auth/transient errors, fall back to the next provider
             yield {"type": "notice", "message": f"{name} unavailable ({e.status_code or 'error'}). Trying fallback..."}
             continue
         except requests.RequestException as e:
-            last_err = ProviderError(f"{name} network error: {e}", provider=name)
+            last_err = ProviderError(f"{name} network error: {redact_secrets(e, cfg)}", provider=name)
             yield {"type": "notice", "message": f"{name} network error. Trying fallback..."}
             continue
         except Exception as e:
-            last_err = ProviderError(f"{name} error: {e}", provider=name)
+            last_err = ProviderError(f"{name} error: {redact_secrets(e, cfg)}", provider=name)
             yield {"type": "notice", "message": f"{name} error. Trying fallback..."}
             continue
-    # all failed
-    msg = str(last_err) if last_err else "All providers failed."
-    # friendly rate-limit message
+    # all configured providers failed
+    msg = str(last_err) if last_err else "All configured providers failed."
     if last_err and getattr(last_err, "status_code", None) == 429:
-        msg = f"Rate limit reached on {getattr(last_err,'provider','provider')} (429). {msg}"
+        msg = f"Rate limit reached on {getattr(last_err, 'provider', 'provider')} (429). {msg}"
     yield {"type": "error", "error": msg}

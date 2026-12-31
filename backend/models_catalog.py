@@ -1,11 +1,16 @@
 """Available chat models for Fusync AI.
 
 Guest users can send normal text messages across any model whose provider key
-is configured on this PC. Pro Pass unlocks priority/advanced variants where
-configured. Media/tools require Fusync ID authentication (enforced server-side).
+is configured on this PC or in environment variables. Pro Pass unlocks
+priority/advanced variants where configured. Media/tools respect tier quotas.
 """
 
 from __future__ import annotations
+
+try:
+    from .providers import merge_env_keys
+except ImportError:  # pragma: no cover - direct script / PyInstaller import
+    from providers import merge_env_keys
 
 MODELS = {
     "chatgpt": {
@@ -34,7 +39,7 @@ MODELS = {
         "provider": "openrouter",
         "free_model": "anthropic/claude-3.5-haiku",
         "pro_model": "anthropic/claude-3.5-sonnet",
-        "vendor": "Anthropic via OpenRouter",
+        "vendor": "Anthropic",
         "badge": "Writing",
         "description": "Anthropic Claude — nuanced writing & analysis",
     },
@@ -44,7 +49,7 @@ MODELS = {
         "provider": "openrouter",
         "free_model": "x-ai/grok-2-mini",
         "pro_model": "x-ai/grok-2-1212",
-        "vendor": "xAI via OpenRouter",
+        "vendor": "xAI",
         "badge": "Realtime",
         "description": "xAI Grok — direct, witty, up-to-date answers",
     },
@@ -60,13 +65,27 @@ MODELS = {
     },
 }
 
+# Optional direct/native routes when the dedicated vendor key (or unified FreeLLMAPI key) is set.
+ALT_ROUTES = {
+    "claude": [("anthropic", "claude-3-5-haiku-latest", "claude-3-5-sonnet-latest", "anthropic_api_key")],
+    "grok": [("xai", "grok-3-mini", "grok-3", "xai_api_key")],
+}
+FALLBACK_KEY = "freellmapi_key"
+
+
+def _configured(cfg, key_name):
+    return bool((cfg or {}).get(key_name))
+
 
 def list_models(cfg=None, is_pro=False):
-    """Return model catalog with `configured` flag based on local API keys."""
+    """Return model catalog with `configured` flag based on env + local API keys."""
+    cfg = merge_env_keys(cfg)
     out = []
     for key, m in MODELS.items():
         provider = m["provider"]
-        configured = bool((cfg or {}).get(f"{provider}_api_key"))
+        configured = _configured(cfg, f"{provider}_api_key") or _configured(cfg, FALLBACK_KEY)
+        if not configured:
+            configured = any(_configured(cfg, route[3]) for route in ALT_ROUTES.get(key, []))
         out.append({
             "id": key,
             "label": m["label"],
@@ -85,4 +104,12 @@ def resolve_model(model_id, cfg=None, is_pro=False):
     m = MODELS.get((model_id or "").lower())
     if not m:
         return None, None
+    cfg = merge_env_keys(cfg)
+    if _configured(cfg, f"{m['provider']}_api_key"):
+        return m["provider"], (m["pro_model"] if is_pro else m["free_model"])
+    for alt_provider, free_model, pro_model, key_name in ALT_ROUTES.get(model_id.lower(), []):
+        if _configured(cfg, key_name):
+            return alt_provider, (pro_model if is_pro else free_model)
+    if _configured(cfg, FALLBACK_KEY):
+        return "freellm", (m["pro_model"] if is_pro else m["free_model"])
     return m["provider"], (m["pro_model"] if is_pro else m["free_model"])

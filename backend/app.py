@@ -28,12 +28,12 @@ try:
         get_pass_state, set_pass_state, reset_to_free,
         log_usage, get_usage_summary, get_authenticated_user,
         create_conversation, list_conversations, get_messages, add_message,
-        rename_conversation, toggle_pin, delete_conversation,
+        rename_conversation, toggle_pin, delete_conversation, clear_all_conversations,
         get_machine_guid, save_auth_user, clear_auth_user, migrate_guest_to_user,
         PRO_LIMITS, FREE_LIMITS, GUEST_LIMITS, AUTH_FREE_LIMITS, get_conn, utc_iso
     )
     from .passkeys import ensure_pass_file, validate_key, read_keys_from_file
-    from .providers import stream_with_fallback, provider_configured
+    from .providers import stream_with_fallback, provider_configured, merge_env_keys, configured_provider_names
     from .actions import parse_local_intent, execute_intent, get_pc_specs
     from .models_catalog import MODELS, list_models, resolve_model
 except ImportError:
@@ -42,12 +42,12 @@ except ImportError:
         get_pass_state, set_pass_state, reset_to_free,
         log_usage, get_usage_summary, get_authenticated_user,
         create_conversation, list_conversations, get_messages, add_message,
-        rename_conversation, toggle_pin, delete_conversation,
+        rename_conversation, toggle_pin, delete_conversation, clear_all_conversations,
         get_machine_guid, save_auth_user, clear_auth_user, migrate_guest_to_user,
         PRO_LIMITS, FREE_LIMITS, GUEST_LIMITS, AUTH_FREE_LIMITS, get_conn, utc_iso
     )
     from passkeys import ensure_pass_file, validate_key, read_keys_from_file
-    from providers import stream_with_fallback, provider_configured
+    from providers import stream_with_fallback, provider_configured, merge_env_keys, configured_provider_names
     from actions import parse_local_intent, execute_intent, get_pc_specs
     from models_catalog import MODELS, list_models, resolve_model
 
@@ -77,22 +77,10 @@ def sse(data: dict):
 
 
 def get_config():
-    # merge env + db settings (db overrides for keys the UI sets)
-    cfg = get_all_settings()
-    # env can fill blanks
-    for k, envk in [
-        ("openai_api_key", "OPENAI_API_KEY"),
-        ("gemini_api_key", "GEMINI_API_KEY"),
-        ("openrouter_api_key", "OPENROUTER_API_KEY"),
-        ("groq_api_key", "GROQ_API_KEY"),
-        ("openai_model", "OPENAI_MODEL"),
-        ("gemini_model", "GEMINI_MODEL"),
-        ("openrouter_model", "OPENROUTER_MODEL"),
-        ("groq_model", "GROQ_MODEL"),
-        ("primary_provider", "PRIMARY_PROVIDER"),
-    ]:
-        if not cfg.get(k):
-            cfg[k] = os.getenv(envk, "")
+    # merge env + db settings (db overrides for keys the UI sets; env fills blanks)
+    cfg = merge_env_keys(get_all_settings())
+    if not cfg.get("primary_provider"):
+        cfg["primary_provider"] = os.getenv("PRIMARY_PROVIDER", "openai")
     return cfg
 
 
@@ -122,10 +110,24 @@ def health():
     return jsonify({"ok": True, "app": "Fusync AI", "time": datetime.now(timezone.utc).isoformat()})
 
 
+FALLBACK_DOWNLOAD_HTML = """<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Download Desktop | Fusync AI</title>
+<style>body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;font-family:'Segoe UI',system-ui,sans-serif;background:#f6f7fb;color:#151923}
+.card{max-width:460px;background:#fff;border:1px solid #e2e6f0;border-radius:20px;padding:36px;box-shadow:0 18px 50px rgba(15,23,42,.08);text-align:center}
+h1{margin:0 0 10px;font-size:24px}p{color:#5b6478;line-height:1.6;margin:0 0 20px}
+a{display:inline-block;padding:11px 20px;border-radius:11px;background:#1d4ed8;color:#fff;text-decoration:none;font-weight:600}
+small{display:block;margin-top:16px;color:#7b8496}</style></head>
+<body><div class="card"><h1>Fusync AI Desktop</h1>
+<p>The Windows 11 installer is being prepared for release. Check the GitHub Releases page for the latest <strong>Fusync-AI-Setup.exe</strong> build.</p>
+<a href="https://github.com/fusync-ai/Fusync-ai/releases" rel="noopener">View GitHub Releases</a>
+<small>Pre-installed on Fusync All-in-One PCs • fusync-ai/Fusync-ai</small></div></body></html>"""
+
+
 @app.get("/download/windows")
 @app.get("/api/download/windows")
 def download_windows():
-    """Redirect to the latest GitHub Release Windows installer asset."""
+    """Redirect to the latest GitHub Release Windows installer asset, or show a friendly fallback."""
     import requests as _req
     repo = "fusync-ai/Fusync-ai"
     asset = "Fusync-AI-Setup.exe"
@@ -138,15 +140,23 @@ def download_windows():
                     return redirect(a["browser_download_url"], code=302)
     except Exception:
         pass
-    return redirect(f"https://github.com/{repo}/releases/latest", code=302)
+    return Response(FALLBACK_DOWNLOAD_HTML, mimetype="text/html", status=200)
 
 
 # --- Settings ---
+KEY_SETTING_NAMES = {
+    "openai_api_key", "gemini_api_key", "openrouter_api_key", "groq_api_key",
+    "anthropic_api_key", "xai_api_key", "freellmapi_key",
+}
 SAFE_SETTING_KEYS = {
-    "primary_provider", "openai_api_key", "openai_model",
+    "primary_provider",
+    "openai_api_key", "openai_model",
     "gemini_api_key", "gemini_model",
     "openrouter_api_key", "openrouter_model",
     "groq_api_key", "groq_model",
+    "anthropic_api_key", "anthropic_model",
+    "xai_api_key", "xai_model",
+    "freellmapi_key", "freellm_model",
     "launch_on_startup", "onboarding_done", "theme_accent",
     "season_override", "active_model",
 }
@@ -178,34 +188,48 @@ def require_auth(feature):
     return None, auth_wall(feature)
 
 
+def _mask_key(v):
+    if not v:
+        return ""
+    if len(v) < 8:
+        return "*" * len(v)
+    return v[:4] + "*" * (len(v) - 8) + v[-4:]
+
+
+def safe_settings(cfg):
+    """Server-side settings view: key values are never sent to the client."""
+    out = {k: v for k, v in cfg.items() if k not in KEY_SETTING_NAMES}
+    for k in KEY_SETTING_NAMES:
+        out[k + "_masked"] = _mask_key(cfg.get(k, ""))
+        out[k + "_set"] = bool((cfg.get(k) or "").strip())
+    return out
+
+
 @app.get("/api/settings")
 def api_get_settings():
-    cfg = get_config()
-    # mask keys for display safety? keep as-is for local app but provide masked hint
-    def mask(v):
-        if not v or len(v) < 8:
-            return "" if not v else "*" * len(v)
-        return v[:4] + "*" * (len(v) - 8) + v[-4:]
-    out = dict(cfg)
-    for k in ["openai_api_key", "gemini_api_key", "openrouter_api_key", "groq_api_key"]:
-        out[k + "_masked"] = mask(cfg.get(k, ""))
-        out[k + "_set"] = bool((cfg.get(k) or "").strip())
-    return jsonify({"ok": True, "settings": out})
+    return jsonify({"ok": True, "settings": safe_settings(get_config())})
 
 
 @app.post("/api/settings")
 def api_save_settings():
     data = request.get_json(force=True) or {}
+    current = get_config()
     for k, v in data.items():
-        if k in SAFE_SETTING_KEYS:
-            set_setting(k, v if v is not None else "")
+        if k not in SAFE_SETTING_KEYS:
+            continue
+        value = "" if v is None else str(v).strip()
+        if k in KEY_SETTING_NAMES:
+            # Blank or masked placeholder means "keep the existing/env key".
+            if not value or value == current.get(k + "_masked"):
+                continue
+        set_setting(k, value)
     # handle startup toggle
     if "launch_on_startup" in data:
         try:
             set_startup_enabled(str(data["launch_on_startup"]).lower() == "true")
         except Exception as e:
             return jsonify({"ok": False, "error": f"Saved settings, but startup toggle failed: {e}"}), 500
-    return jsonify({"ok": True, "settings": get_config()})
+    return jsonify({"ok": True, "settings": safe_settings(get_config())})
 
 
 # --- Auth, Identity, Models, Seasons ---
@@ -287,6 +311,17 @@ def api_auth_google_start():
         return jsonify({"ok": False, "oauth_ready": False, "error": "Gateway unavailable."}), 503
     status, result = auth_client.google_oauth_start()
     return jsonify(result), status
+
+
+@app.post("/api/auth/google/complete")
+def api_auth_google_complete():
+    if not auth_client:
+        return jsonify({"ok": False, "error": "Gateway unavailable."}), 503
+    data = request.get_json(force=True) or {}
+    status, result = auth_client.google_oauth_complete(data.get("token", ""))
+    if status >= 400:
+        return jsonify(result), status
+    return jsonify({**result, "usage": get_usage_summary()})
 
 
 @app.get("/api/season")
@@ -426,6 +461,13 @@ def api_delete_conversation(cid):
     return jsonify({"ok": True})
 
 
+@app.delete("/api/conversations")
+@app.post("/api/conversations/clear")
+def api_clear_conversations():
+    clear_all_conversations()
+    return jsonify({"ok": True, "message": "Chat history cleared."})
+
+
 # --- File extraction ---
 def extract_text_from_upload(file_storage):
     name = (file_storage.filename or "upload").lower()
@@ -462,13 +504,15 @@ def extract_text_from_upload(file_storage):
 
 @app.post("/api/upload")
 def api_upload():
-    # Progressive Auth Gate: media & documents require Fusync ID sign-in
-    _, err = require_auth("vision")
-    if err:
-        return err
-    # enforces upload quota
+    # Guests get 3 uploads/day; signed-in Free 5/day; Pro Pass 50/day.
     usage = get_usage_summary()
     if usage["remaining"]["uploads_today"] <= 0:
+        if not usage["authenticated"]:
+            return auth_wall(
+                "vision",
+                "You've used your 3 free guest uploads today. Sign in with Fusync ID for 5 uploads/day, "
+                "or activate a Pro Pass for 50/day.",
+            )
         return jsonify({"ok": False, "error": "Upload limit reached for your current tier.", "usage": usage}), 429
     if "file" not in request.files:
         return jsonify({"ok": False, "error": "No file uploaded."}), 400
@@ -642,18 +686,20 @@ def api_chat():
     if not text and not attachments:
         return jsonify({"ok": False, "error": "Message is empty."}), 400
 
-    # Progressive Auth Gate: any image/document/screen payload requires Fusync ID
-    if attachments:
-        kind = "vision" if any(a.get("kind") == "image" for a in attachments) else "files"
-        _, err = require_auth(kind)
-        if err:
-            return err
+    # quota check (messages + uploads for guests)
+    usage = get_usage_summary()
+    if attachments and usage["remaining"]["uploads_today"] <= 0:
+        if not usage["authenticated"]:
+            return auth_wall(
+                "vision",
+                "You've used your 3 free guest uploads today. Sign in with Fusync ID for 5 uploads/day, "
+                "or activate a Pro Pass for 50/day.",
+            )
+        return jsonify({"ok": False, "error": "Upload limit reached for your current tier.", "usage": usage}), 429
     if intent := parse_local_intent(text):
         if intent.get("action") in {"open_app", "open_setting", "search_files", "open_path"} and not get_authenticated_user():
             return auth_wall("advanced_tools")
 
-    # quota check
-    usage = get_usage_summary()
     if usage["remaining"]["messages_24h"] <= 0:
         return jsonify({"ok": False, "error": "Message limit reached for your current tier. Upgrade to Fusync AI Pro Pass for higher limits.", "usage": usage, "limit_reached": True}), 429
 
@@ -689,7 +735,7 @@ def api_chat():
             cfg["primary_provider"] = cat_provider
         else:
             # selected model has no key; let stream_with_fallback use any configured provider
-            configured = [p for p in ("openai", "gemini", "groq", "openrouter") if provider_configured(p, cfg)]
+            configured = configured_provider_names(cfg)
             if configured:
                 provider = configured[0]
                 cfg["primary_provider"] = provider

@@ -131,7 +131,7 @@ def guest_session():
             "tier": "guest",
             "authenticated": False,
             "messages_24h": GUEST_MESSAGE_LIMIT,
-            "uploads_per_day": 0,
+            "uploads_per_day": 3,
             "screen_vision": False,
             "advanced_tools": False,
             "sync_enabled": False,
@@ -200,6 +200,20 @@ def me():
     })
 
 
+@app.post("/api/v1/auth/google/complete")
+def google_complete():
+    payload = auth.decode_token(str((request.get_json(force=True) or {}).get("token") or ""))
+    if not payload:
+        return jsonify({"ok": False, "error": "Invalid Google sign-in session."}), 401
+    try:
+        user = db.get_user_by_id(int(payload.get("sub")))
+    except Exception:
+        user = None
+    if not user:
+        return jsonify({"ok": False, "error": "Google account not found."}), 401
+    return jsonify({"ok": True, "user": auth.user_public(user)})
+
+
 @app.post("/api/v1/auth/logout")
 def logout():
     # JWT is stateless; client discards token. Return ok so UI can reset cleanly.
@@ -248,24 +262,42 @@ def google_start():
     GOOGLE_REDIRECT_URI (default http://127.0.0.1:5138/api/v1/auth/google/callback).
     """
     client_id = os.getenv("GOOGLE_CLIENT_ID", "").strip()
-    client_secret = os.getenv("GOOGLE_CLIENT_SECRET", "").strip()
-    if not (client_id and client_secret):
+    if not client_id:
         return jsonify({
             "ok": False,
             "oauth_ready": False,
             "code": "oauth_not_configured",
-            "error": "Continue with Google is OAuth-ready. Add GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET to .env to enable it.",
+            "error": "Continue with Google needs GOOGLE_CLIENT_ID in .env (or Vercel environment variables).",
         }), 501
     redirect_uri = os.getenv("GOOGLE_REDIRECT_URI", "http://127.0.0.1:5138/api/v1/auth/google/callback")
+    from urllib.parse import urlencode
     state = secrets.token_urlsafe(24)
     db.save_oauth_state(state, request.args.get("machine_guid"))
-    url = (
-        "https://accounts.google.com/o/oauth2/v2/auth"
-        f"?client_id={client_id}&redirect_uri={redirect_uri}"
-        "&response_type=code&scope=openid%20email%20profile"
-        f"&state={state}&prompt=select_account"
-    )
+    params = {
+        "client_id": client_id,
+        "redirect_uri": redirect_uri,
+        "response_type": "code",
+        "scope": "openid email profile",
+        "state": state,
+        "prompt": "select_account",
+    }
+    url = "https://accounts.google.com/o/oauth2/v2/auth?" + urlencode(params)
     return jsonify({"ok": True, "oauth_ready": True, "authorization_url": url, "state": state})
+
+
+def _oauth_redirect(token=None, error=None):
+    """Bring the browser back to the Fusync AI UI with the session token in the URL fragment."""
+    from urllib.parse import quote
+    custom = os.getenv("GOOGLE_SUCCESS_REDIRECT", "").strip()
+    if custom:
+        base = custom
+    elif os.getenv("VERCEL"):
+        base = "/"
+    else:
+        base = "http://127.0.0.1:5137/"
+    if error:
+        return redirect(f"{base}?google_auth=error&reason={quote(error)}", code=302)
+    return redirect(f"{base}?google_auth=success#access_token={quote(token or '')}", code=302)
 
 
 @app.get("/api/v1/auth/google/callback")
@@ -274,12 +306,12 @@ def google_callback():
     state = request.args.get("state", "")
     saved = db.pop_oauth_state(state) if state else None
     if not saved:
-        return jsonify({"ok": False, "error": "Invalid or expired OAuth state."}), 400
+        return _oauth_redirect(error="Invalid or expired Google OAuth state.")
     client_id = os.getenv("GOOGLE_CLIENT_ID", "").strip()
     client_secret = os.getenv("GOOGLE_CLIENT_SECRET", "").strip()
     redirect_uri = os.getenv("GOOGLE_REDIRECT_URI", "http://127.0.0.1:5138/api/v1/auth/google/callback")
     if not (client_id and client_secret and code):
-        return jsonify({"ok": False, "error": "Google OAuth credentials not configured."}), 501
+        return _oauth_redirect(error="Google OAuth credentials not configured.")
     import requests
     try:
         tok = requests.post(
@@ -290,14 +322,14 @@ def google_callback():
         ).json()
         access = tok.get("access_token")
         if not access:
-            return jsonify({"ok": False, "error": tok.get("error_description", "Google token exchange failed.")}), 401
+            return _oauth_redirect(error=tok.get("error_description", "Google token exchange failed."))
         info = requests.get("https://www.googleapis.com/oauth2/v3/userinfo",
                             headers={"Authorization": f"Bearer {access}"}, timeout=15).json()
     except Exception as e:
-        return jsonify({"ok": False, "error": f"Google OAuth error: {e}"}), 502
+        return _oauth_redirect(error=f"Google OAuth error: {e}")
     email = str(info.get("email") or "").strip().lower()
     if not email:
-        return jsonify({"ok": False, "error": "Google account did not return an email."}), 400
+        return _oauth_redirect(error="Google account did not return an email.")
     sub = str(info.get("sub") or "")
     user = db.get_user_by_email(email)
     if not user:
@@ -308,7 +340,7 @@ def google_callback():
         db.update_last_login(user["id"], saved.get("machine_guid"))
         user = db.get_user_by_id(user["id"])
     token = auth.create_token(user)
-    return jsonify({"ok": True, "token": token, "user": auth.user_public(user), "entitlements": _entitlements(user)})
+    return _oauth_redirect(token=token)
 
 
 if __name__ == "__main__":

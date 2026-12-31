@@ -153,6 +153,22 @@ def google_oauth_start():
         return 503, {"ok": False, "error": f"Gateway unavailable: {e}"}
 
 
+def google_oauth_complete(token):
+    """Verify the JWT from the Google OAuth redirect and persist the local session."""
+    token = (token or "").strip()
+    if not token:
+        return 401, {"ok": False, "error": "Missing Google sign-in token."}
+    try:
+        r = _get("/api/v1/auth/me", token=token)
+        data = r.json()
+        if not r.ok or not data.get("user"):
+            return 401, {"ok": False, "error": "Invalid Google sign-in session."}
+        _apply_login({"token": token, "user": data["user"]})
+        return 200, {"ok": True, "token": token, "user": data["user"]}
+    except Exception as e:
+        return 503, {"ok": False, "error": f"Gateway unavailable: {e}"}
+
+
 def activate_pass(key):
     token = db.get_setting("auth_token", "")
     if not token:
