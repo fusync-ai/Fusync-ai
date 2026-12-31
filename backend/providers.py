@@ -7,9 +7,14 @@ redacted error messages leave the server.
 
 from __future__ import annotations
 
+import hashlib
+import hmac
 import json
 import os
 import re
+import struct
+from datetime import datetime, timezone
+from urllib.parse import urlparse
 
 import requests
 
@@ -24,6 +29,11 @@ ENV_KEY_MAP = {
     "xai_api_key": "XAI_API_KEY",
     "groq_api_key": "GROQ_API_KEY",
     "freellmapi_key": "FREELLMAPI_KEY",
+    "aws_access_key_id": "AWS_ACCESS_KEY_ID",
+    "aws_secret_access_key": "AWS_SECRET_ACCESS_KEY",
+    "aws_session_token": "AWS_SESSION_TOKEN",
+    "aws_region": "AWS_REGION",
+    "bedrock_model_id": "BEDROCK_MODEL_ID",
 }
 
 ENV_MODEL_DEFAULTS = {
@@ -34,11 +44,22 @@ ENV_MODEL_DEFAULTS = {
     "xai_model": ("XAI_MODEL", "grok-3-mini"),
     "groq_model": ("GROQ_MODEL", "llama-3.1-8b-instant"),
     "freellm_model": ("FREELLMAPI_MODEL", "auto"),
+    "bedrock_model": ("BEDROCK_MODEL_ID", "amazon.nova-lite-v1:0"),
 }
 
+# Single ordered fallback chain used by the provider manager.
 PROVIDER_ORDER_DEFAULT = [
-    "openai", "gemini", "anthropic", "xai", "groq", "openrouter", "freellm",
+    "openai", "gemini", "anthropic", "xai", "groq", "openrouter", "freellm", "bedrock",
 ]
+
+# Logical model families exposed in the UI, with their preferred native providers.
+MODEL_FAMILY_PROVIDERS = {
+    "chatgpt": ("openai",),
+    "gemini": ("gemini",),
+    "claude": ("anthropic", "openrouter", "freellm"),
+    "grok": ("xai", "openrouter", "freellm"),
+    "nova": ("bedrock", "openrouter", "freellm"),
+}
 
 
 def merge_env_keys(cfg: dict | None) -> dict:
@@ -52,6 +73,8 @@ def merge_env_keys(cfg: dict | None) -> dict:
     for cfg_key, (env_key, default) in ENV_MODEL_DEFAULTS.items():
         if not str(out.get(cfg_key) or "").strip():
             out[cfg_key] = os.getenv(env_key, "").strip() or default
+    if not str(out.get("aws_region") or "").strip():
+        out["aws_region"] = os.getenv("AWS_DEFAULT_REGION", "").strip() or "us-east-1"
     return out
 
 
@@ -276,6 +299,123 @@ def stream_gemini(messages, model, api_key):
                 continue
 
 
+def _text_from_content(content):
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        parts = []
+        for p in content:
+            if isinstance(p, str):
+                parts.append(p)
+            elif isinstance(p, dict) and p.get("type") == "text":
+                parts.append(str(p.get("text", "")))
+        return "\n".join(parts)
+    return str(content or "")
+
+
+def _bedrock_sigv4_headers(url, payload_bytes, cfg):
+    """Sign an AWS Bedrock Runtime request using SigV4 (stdlib only)."""
+    parsed = urlparse(url)
+    host = parsed.netloc
+    region = str(cfg.get("aws_region") or "us-east-1").strip()
+    service = "bedrock"
+    access = str(cfg.get("aws_access_key_id") or "").strip()
+    secret = str(cfg.get("aws_secret_access_key") or "").strip()
+    amz_date = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    date_stamp = amz_date[:8]
+    payload_hash = hashlib.sha256(payload_bytes).hexdigest()
+    headers = {
+        "content-type": "application/json",
+        "host": host,
+        "x-amz-content-sha256": payload_hash,
+        "x-amz-date": amz_date,
+    }
+    token = str(cfg.get("aws_session_token") or "").strip()
+    if token:
+        headers["x-amz-security-token"] = token
+    signed_headers = ";".join(sorted(headers))
+    canonical_headers = "".join(f"{k}:{headers[k].strip()}\n" for k in sorted(headers))
+    canonical_request = "\n".join([
+        "POST", parsed.path, parsed.query or "", canonical_headers, signed_headers, payload_hash,
+    ])
+    scope = f"{date_stamp}/{region}/{service}/aws4_request"
+    string_to_sign = "\n".join([
+        "AWS4-HMAC-SHA256", amz_date, scope,
+        hashlib.sha256(canonical_request.encode("utf-8")).hexdigest(),
+    ])
+
+    def _sign(key, msg):
+        return hmac.new(key, msg.encode("utf-8"), hashlib.sha256).digest()
+
+    k_date = _sign(("AWS4" + secret).encode("utf-8"), date_stamp)
+    k_region = _sign(k_date, region)
+    k_service = _sign(k_region, service)
+    k_signing = _sign(k_service, "aws4_request")
+    signature = hmac.new(k_signing, string_to_sign.encode("utf-8"), hashlib.sha256).hexdigest()
+    headers["Authorization"] = (
+        f"AWS4-HMAC-SHA256 Credential={access}/{scope}, "
+        f"SignedHeaders={signed_headers}, Signature={signature}"
+    )
+    return headers
+
+
+def _bedrock_event_text(buffer):
+    """Extract text deltas from AWS binary event-stream frames in `buffer`."""
+    while len(buffer) >= 12:
+        total = struct.unpack(">I", buffer[0:4])[0]
+        if total < 16 or len(buffer) < total:
+            return
+        frame = bytes(buffer[:total])
+        del buffer[:total]
+        headers_len = struct.unpack(">I", frame[4:8])[0]
+        payload = frame[12 + headers_len:total - 4]
+        if not payload:
+            continue
+        try:
+            obj = json.loads(payload.decode("utf-8"))
+        except Exception:
+            continue
+        text = (obj.get("contentBlockDelta") or {}).get("delta", {}).get("text")
+        if text:
+            yield text
+
+
+def stream_bedrock(messages, model, cfg):
+    """Amazon Nova via AWS Bedrock Runtime converse-stream (SigV4)."""
+    if not provider_configured("bedrock", cfg):
+        raise ProviderError("AWS Bedrock credentials are missing.", provider="bedrock")
+    region = str(cfg.get("aws_region") or "us-east-1").strip()
+    model = model or cfg.get("bedrock_model") or "amazon.nova-lite-v1:0"
+    system_text = ""
+    chat = []
+    for m in messages:
+        role = m.get("role")
+        content = _text_from_content(m.get("content"))
+        if role == "system":
+            system_text += content + "\n"
+        elif role in ("user", "assistant"):
+            chat.append({"role": role, "content": [{"text": content}]})
+    if not chat:
+        chat = [{"role": "user", "content": [{"text": "Hello"}]}]
+    payload = {
+        "messages": chat,
+        "inferenceConfig": {"maxTokens": 2048, "temperature": 0.6},
+    }
+    if system_text.strip():
+        payload["system"] = [{"text": system_text.strip()}]
+    body = json.dumps(payload).encode("utf-8")
+    url = f"https://bedrock-runtime.{region}.amazonaws.com/model/{model}/converse-stream"
+    headers = _bedrock_sigv4_headers(url, body, cfg)
+    with requests.post(url, headers=headers, data=body, stream=True, timeout=DEFAULT_TIMEOUT) as r:
+        _raise_for_status(r, "bedrock")
+        buffer = bytearray()
+        for chunk in r.iter_content(chunk_size=4096):
+            if not chunk:
+                continue
+            buffer.extend(chunk)
+            yield from _bedrock_event_text(buffer)
+
+
 PROVIDER_STREAMERS = {
     "openai": lambda messages, cfg: stream_openai(messages, cfg.get("openai_model") or "gpt-4o-mini", cfg.get("openai_api_key")),
     "openrouter": lambda messages, cfg: stream_openrouter(messages, cfg.get("openrouter_model") or "openai/gpt-4o-mini", cfg.get("openrouter_api_key")),
@@ -284,20 +424,39 @@ PROVIDER_STREAMERS = {
     "anthropic": lambda messages, cfg: stream_anthropic(messages, cfg.get("anthropic_model") or "claude-3-5-haiku-latest", cfg.get("anthropic_api_key")),
     "xai": lambda messages, cfg: stream_xai(messages, cfg.get("xai_model") or "grok-3-mini", cfg.get("xai_api_key")),
     "freellm": lambda messages, cfg: stream_freellm(messages, cfg.get("freellm_model") or "auto", cfg.get("freellmapi_key")),
+    "bedrock": lambda messages, cfg: stream_bedrock(
+        messages,
+        (cfg.get("nova_model") if cfg.get("bedrock_model") == "amazon.nova-lite-v1:0" else None)
+        or cfg.get("bedrock_model") or "amazon.nova-lite-v1:0",
+        cfg,
+    ),
+}
+
+PROVIDER_KEY_REQUIREMENTS = {
+    "openai": ("openai_api_key",),
+    "gemini": ("gemini_api_key",),
+    "openrouter": ("openrouter_api_key",),
+    "groq": ("groq_api_key",),
+    "anthropic": ("anthropic_api_key",),
+    "xai": ("xai_api_key",),
+    "freellm": ("freellmapi_key",),
+    "bedrock": ("aws_access_key_id", "aws_secret_access_key"),
 }
 
 
 def provider_configured(name, cfg):
-    key_map = {
-        "openai": "openai_api_key",
-        "gemini": "gemini_api_key",
-        "openrouter": "openrouter_api_key",
-        "groq": "groq_api_key",
-        "anthropic": "anthropic_api_key",
-        "xai": "xai_api_key",
-        "freellm": "freellmapi_key",
+    return all(str(cfg.get(k) or "").strip() for k in PROVIDER_KEY_REQUIREMENTS.get(name, ()))
+
+
+def provider_availability(cfg=None):
+    """Boolean-only availability for /api/v1/health (never expose keys or key names)."""
+    cfg = merge_env_keys(cfg)
+    available = {
+        family: any(provider_configured(p, cfg) for p in providers)
+        for family, providers in MODEL_FAMILY_PROVIDERS.items()
     }
-    return bool((cfg.get(key_map.get(name, "")) or "").strip())
+    available["fallback_ready"] = any(provider_configured(p, cfg) for p in PROVIDER_ORDER_DEFAULT)
+    return available
 
 
 def stream_with_fallback(messages, cfg, preferred=None):
@@ -312,11 +471,9 @@ def stream_with_fallback(messages, cfg, preferred=None):
     order = [preferred] + [p for p in PROVIDER_ORDER_DEFAULT if p != preferred]
     configured = [p for p in order if provider_configured(p, cfg)]
     if not configured:
-        missing = ", ".join(ENV_KEY_MAP.values())
         yield {
             "type": "error",
-            "error": "No AI provider API key is configured. Add one of these environment variables "
-                     f"({missing}) in Settings or Vercel Environment Variables and redeploy.",
+            "error": "Fusync AI is temporarily unavailable while the AI service is being configured. Please try again shortly.",
         }
         return
 

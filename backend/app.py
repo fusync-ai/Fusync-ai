@@ -33,7 +33,7 @@ try:
         PRO_LIMITS, FREE_LIMITS, GUEST_LIMITS, AUTH_FREE_LIMITS, get_conn, utc_iso
     )
     from .passkeys import ensure_pass_file, validate_key, read_keys_from_file
-    from .providers import stream_with_fallback, provider_configured, merge_env_keys, configured_provider_names
+    from .providers import stream_with_fallback, provider_configured, merge_env_keys, configured_provider_names, provider_availability
     from .actions import parse_local_intent, execute_intent, get_pc_specs
     from .models_catalog import MODELS, list_models, resolve_model
 except ImportError:
@@ -47,7 +47,7 @@ except ImportError:
         PRO_LIMITS, FREE_LIMITS, GUEST_LIMITS, AUTH_FREE_LIMITS, get_conn, utc_iso
     )
     from passkeys import ensure_pass_file, validate_key, read_keys_from_file
-    from providers import stream_with_fallback, provider_configured, merge_env_keys, configured_provider_names
+    from providers import stream_with_fallback, provider_configured, merge_env_keys, configured_provider_names, provider_availability
     from actions import parse_local_intent, execute_intent, get_pc_specs
     from models_catalog import MODELS, list_models, resolve_model
 
@@ -725,6 +725,12 @@ def api_chat():
     # remove the message we just added from history for provider build? we appended it; build_messages will append again - avoid duplication
     history_for_model = history[:-1]
     cfg = get_config()
+    if not configured_provider_names(cfg):
+        return jsonify({
+            "ok": False,
+            "error": "Fusync AI is temporarily unavailable while the AI service is being configured.",
+            "availability": provider_availability(cfg),
+        }), 503
     is_pro = usage.get("tier") == "pro"
     cat_provider, cat_model = resolve_model(model_id, cfg, is_pro=is_pro)
     provider = requested_provider or cat_provider or cfg.get("primary_provider") or "openai"

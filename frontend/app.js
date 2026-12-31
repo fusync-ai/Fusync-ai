@@ -814,7 +814,7 @@
         }
       }
 
-      if (!full) full = '⚠️ No response received. Check your API key/provider in Settings.';
+      if (!full) full = '⚠️ No response received. Fusync AI is temporarily unavailable — please try again.';
       streamNode.contentEl.innerHTML = renderMarkdown(full);
       streamNode.metaEl.textContent = gotMeta ? streamNode.metaEl.textContent : 'Done';
       // replace streaming node with a normal rendered node to attach copy handlers cleanly
@@ -944,7 +944,7 @@
 
   function updateProviderPillFromSettings() {
     const m = (state.models || []).find(x => x.id === state.activeModel);
-    if (m) setProviderPill(`${m.label}${m.configured ? '' : ' • add key'}`, '');
+    if (m) setProviderPill(`${m.label}`, '');
     else setProviderPill(`Provider: ${state.settings.primary_provider || 'openai'}`, '');
   }
 
@@ -1155,7 +1155,7 @@
       try {
         const data = await api('/api/models/select', { method: 'POST', body: JSON.stringify({ model }) });
         const m = state.models.find(x => x.id === model);
-        setProviderPill(m ? `${m.label}${m.configured ? '' : ' • add key'}` : `Model: ${model}`, '');
+        setProviderPill(m ? `${m.label}` : `Model: ${model}`, '');
       } catch (err) { toast(err.message || 'Could not select model', 'error'); }
     });
 
@@ -1202,12 +1202,6 @@
       try { await api('/api/settings', { method: 'POST', body: JSON.stringify({ onboarding_done: 'true' }) }); } catch {}
       promptInput.focus();
     });
-    $("onboardingSettingsBtn").addEventListener('click', async () => {
-      closeModal('onboardingModal');
-      try { await api('/api/settings', { method: 'POST', body: JSON.stringify({ onboarding_done: 'true' }) }); } catch {}
-      openSettingsModal();
-    });
-
     // mobile sidebar
     $("mobileSidebarBtn").addEventListener('click', () => {
       $("sidebar").classList.toggle('mobile-open');

@@ -33,7 +33,7 @@ from backend.models_catalog import MODELS, list_models, resolve_model  # noqa: E
 from backend.passkeys import validate_key, read_keys_from_file  # noqa: E402
 from backend.providers import (  # noqa: E402
     stream_with_fallback, provider_configured, merge_env_keys,
-    configured_provider_names, redact_secrets, ENV_KEY_MAP,
+    configured_provider_names, provider_availability, redact_secrets, ENV_KEY_MAP,
 )
 from backend.actions import parse_local_intent  # noqa: E402
 from gateway_server import db as gw_db, auth as gw_auth  # noqa: E402
@@ -244,6 +244,7 @@ def v1_health():
         },
         "providers": {
             "configured": configured_provider_names(cfg),
+            "availability": provider_availability(cfg),
             "env_keys": list(ENV_KEY_MAP.values()),
         },
         "limits": limits,
@@ -571,16 +572,6 @@ def v1_chat():
             yield sse({"type": "error", "error": errored})
 
         final_text = "".join(full).strip()
-        if not final_text and errored and "No AI provider API key" in errored:
-            env_list = ", ".join(f"`{k}`" for k in ENV_KEY_MAP.values())
-            final_text = (
-                "**Fusync AI is live.** Your guest session is active (15 messages/day, 3 uploads/day) "
-                f"with the **{resolve_season(local_db.get_setting('season_override', 'auto'))['label']}** theme applied. "
-                f"To enable live model answers, add one of {env_list} "
-                "to the Vercel project environment variables and redeploy. "
-                "Sign in with Fusync ID for 5 uploads/day and higher limits."
-            )
-            yield sse({"type": "delta", "content": final_text})
         if final_text:
             local_db.add_message(cid, "assistant", final_text)
         elif errored:

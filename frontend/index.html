@@ -267,7 +267,6 @@
       </div>
       <div class="onboard-actions">
         <button class="btn-primary" id="onboardingStartBtn">Get started</button>
-        <button class="btn-ghost" id="onboardingSettingsBtn">Add API key first</button>
       </div>
       <p class="tiny muted onboard-note">Tip: Press <span class="kbd">Alt</span> + <span class="kbd">Space</span> anytime to open Fusync AI. Start chatting instantly as Guest (15 messages/day); sign in with Fusync ID for images, files, and higher limits.</p>
     </div>
@@ -297,6 +296,7 @@
               <option value="groq">Groq</option>
               <option value="openrouter">OpenRouter</option>
               <option value="freellm">FreeLLMAPI</option>
+              <option value="bedrock">Amazon Nova (Bedrock)</option>
             </select>
           </label>
           <div class="provider-block">
@@ -334,7 +334,7 @@
             <label class="field"><span>Unified key</span><input id="settingFreellmKey" type="password" placeholder="freellmapi-..." autocomplete="off" /></label>
             <label class="field"><span>Model</span><input id="settingFreellmModel" type="text" placeholder="auto" /></label>
           </div>
-          <p class="muted tiny">Keys can also come from environment variables (OPENROUTER_API_KEY, GEMINI_API_KEY, OPENAI_API_KEY, ANTHROPIC_API_KEY, XAI_API_KEY, GROQ_API_KEY, FREELLMAPI_KEY) with automatic fallback. Keys never leave the server.</p>
+          <p class="muted tiny">Providers are configured server-side with automatic fallback; no end-user key setup is required. Keys never leave the server.</p>
         </div>
         <div class="settings-section">
           <h3>App</h3>
